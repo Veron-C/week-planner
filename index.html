@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#F7F6F3" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Week Planner — Projects to Calendar Slots</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318181B'/%3E%3Crect x='6' y='7' width='6' height='18' rx='2' fill='%232F6FED'/%3E%3Crect x='14' y='7' width='12' height='5' rx='2' fill='%23E5534B'/%3E%3Crect x='14' y='14' width='12' height='5' rx='2' fill='%232A9D6F'/%3E%3Crect x='14' y='21' width='12' height='4' rx='2' fill='%23F7F6F3' opacity='0.25'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script defer src="js/adapters.js"></script>
+  <script defer src="js/store.js"></script>
+  <script defer src="js/dnd.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </span>
+          <span class="brand-title">Week Planner</span>
+        </div>
+        <div id="save-status" class="status-pill" title="Persistence status">
+          <span class="status-dot"></span>
+          <span class="status-text">Local Saved</span>
+        </div>
+        <button id="btn-topbar-sync" class="btn btn-icon hidden" type="button" title="Sync now with GitHub Gist" aria-label="Sync now">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 0 1-9.4 3.9"/><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9"/><path d="M12.2 2.2v2.4H9.8"/><path d="M3.8 13.8v-2.4h2.4"/></svg>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <div class="week-nav" role="group" aria-label="Week navigation">
+          <button id="btn-prev-week" class="btn btn-icon" type="button" title="Previous week" aria-label="Previous week">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8L10 12.5"/></svg>
+          </button>
+          <div class="week-label-group">
+            <span id="week-range-label" class="week-range-label">Nov 30 – Dec 4, 2026</span>
+            <span id="week-code-badge" class="week-code-badge">2026-W49</span>
+          </div>
+          <button id="btn-next-week" class="btn btn-icon" type="button" title="Next week" aria-label="Next week">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8L6 12.5"/></svg>
+          </button>
+        </div>
+        <button id="btn-today" class="btn btn-subtle" type="button">Today</button>
+      </div>
+
+      <div class="topbar-right">
+        <div class="btn-group">
+          <button id="btn-undo" class="btn btn-icon" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M7 4L4.2 6.5L7 9"/></svg>
+          </button>
+          <button id="btn-redo" class="btn btn-icon" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9 4l2.8 2.5L9 9"/></svg>
+          </button>
+        </div>
+
+        <button id="btn-toggle-weekends" class="btn btn-subtle" type="button" title="Toggle Saturday and Sunday columns">Mon–Fri</button>
+        <button id="btn-copy-prev" class="btn btn-subtle" type="button" title="Copy scheduled slots from previous week">Copy Prev</button>
+        <button id="btn-clear-week" class="btn btn-subtle" type="button" title="Clear all slots in this week">Clear Week</button>
+
+        <button id="btn-integrations" class="btn btn-primary-outline" type="button">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.5L9.5 6.5"/><path d="M7.5 11.5l-1.3 1.3a2.5 2.5 0 0 1-3.5-3.5L4 8"/><path d="M8.5 4.5l1.3-1.3a2.5 2.5 0 0 1 3.5 3.5L12 8"/></svg>
+          <span>Integrations</span>
+        </button>
+
+        <button id="btn-theme" class="btn btn-icon" type="button" title="Toggle light / dark theme" aria-label="Toggle theme">
+          <svg id="theme-icon-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"/></svg>
+          <svg id="theme-icon-moon" class="hidden" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 10.4A5.5 5.5 0 0 1 5.6 2.8a5.5 5.5 0 1 0 7.6 7.6z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="board">
+      <!-- Left Column: Projects -->
+      <aside class="projects-column" data-projects-panel>
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Projects</h2>
+            <span id="projects-count" class="count-badge">0</span>
+          </div>
+          <button id="btn-bulk-open" class="btn btn-mini" type="button" title="Bulk paste projects or connect Notion">+ Bulk</button>
+        </div>
+
+        <form id="quick-add-form" class="quick-add-form">
+          <button id="quick-color-btn" class="color-cycle-btn" type="button" title="Cycle project color" aria-label="Cycle project color">
+            <span id="quick-color-dot" class="color-dot-swatch"></span>
+          </button>
+          <input
+            id="quick-add-input"
+            class="quick-add-input"
+            type="text"
+            placeholder="Add a project..."
+            maxlength="80"
+            autocomplete="off"
+          />
+          <button class="btn btn-add-project" type="submit">Add</button>
+        </form>
+
+        <div class="unschedule-banner" aria-hidden="true">
+          <span>Drop here to remove from week</span>
+        </div>
+
+        <div id="projects-list" class="projects-list" data-drop-type="projects-list"></div>
+      </aside>
+
+      <!-- Right Table: Calendar Slots -->
+      <section class="calendar-column" aria-label="Weekly calendar slots">
+        <div class="calendar-table-wrap">
+          <table class="calendar-table">
+            <thead id="calendar-thead"></thead>
+            <tbody id="calendar-tbody"></tbody>
+          </table>
+        </div>
+
+        <footer class="table-footer">
+          <div class="slot-controls">
+            <button id="btn-add-slot" class="btn btn-subtle btn-sm" type="button">+ Add slot row</button>
+            <button id="btn-remove-slot" class="btn btn-subtle btn-sm" type="button">- Remove empty row</button>
+          </div>
+          <div class="keyboard-hint">
+            Drag projects into slots · Drag between slots to move or swap · Hold <kbd>Alt</kbd> to copy · <kbd>Ctrl+Z</kbd> to undo
+          </div>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <!-- Project Details Dialog (SCOPE, PROCESS, DEADLINE) -->
+  <div id="project-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pd-modal-title">
+    <div class="modal-card project-detail-card">
+      <div id="pd-accent-bar" class="pd-accent-bar"></div>
+      <div class="pd-header">
+        <div class="pd-title-wrap">
+          <h2 id="pd-modal-title" class="sr-only">Project Details</h2>
+          <input id="pd-name" class="pd-name-input" type="text" maxlength="80" placeholder="Project name" aria-label="Project name" />
+          <div id="pd-colors" class="swatch-grid pd-swatch-grid"></div>
+        </div>
+        <button id="pd-close-btn" class="btn btn-icon" type="button" aria-label="Close project details">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+
+      <div class="pd-body">
+        <section class="pd-section">
+          <div class="pd-section-header">
+            <label class="pd-section-label" for="pd-scope">SCOPE</label>
+          </div>
+          <textarea
+            id="pd-scope"
+            class="field-textarea pd-scope-textarea"
+            rows="4"
+            placeholder="Describe the project scope, deliverables, or creative direction..."
+          ></textarea>
+        </section>
+
+        <section class="pd-section">
+          <div class="pd-section-header">
+            <span class="pd-section-label">PROCESS</span>
+            <span id="pd-process-count" class="count-badge">0 / 0 done</span>
+          </div>
+          <div class="pd-progress-track">
+            <div id="pd-process-progress" class="pd-progress-fill" style="width: 0%;"></div>
+          </div>
+          <div class="pd-task-add-row">
+            <input
+              id="pd-task-input"
+              class="field-input"
+              type="text"
+              placeholder="Add a task to the process..."
+              maxlength="120"
+              autocomplete="off"
+            />
+            <button id="pd-task-add-btn" class="btn btn-subtle btn-sm" type="button">Add</button>
+          </div>
+          <div id="pd-process-list" class="pd-process-list"></div>
+        </section>
+
+        <section class="pd-section">
+          <div class="pd-section-header">
+            <label class="pd-section-label" for="pd-deadline">DEADLINE</label>
+            <span id="pd-deadline-badge" class="pd-deadline-badge">No deadline</span>
+          </div>
+          <div class="pd-deadline-row">
+            <input id="pd-deadline" class="field-input" type="date" />
+            <button id="pd-deadline-clear" class="btn btn-subtle btn-sm" type="button">Clear</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="pd-footer">
+        <button id="pd-delete-btn" class="btn btn-danger-subtle btn-sm" type="button">Delete Project</button>
+        <div class="pd-footer-right">
+          <button id="pd-cancel-btn" class="btn btn-subtle btn-sm" type="button">Cancel</button>
+          <button id="pd-save-btn" class="btn btn-primary btn-sm" type="button">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slot Note Popover -->
+  <div id="slot-popover" class="popover hidden" role="dialog" aria-label="Edit slot note">
+    <form id="slot-note-form" class="popover-form">
+      <div class="popover-header-meta">
+        <span id="slot-popover-project" class="popover-project-pill"></span>
+        <span id="slot-popover-day" class="popover-day-label"></span>
+      </div>
+      <label class="field-label" for="slot-note-input">Optional note or time block</label>
+      <input
+        id="slot-note-input"
+        class="field-input"
+        type="text"
+        placeholder="e.g. 2h · Story pass"
+        maxlength="60"
+        autocomplete="off"
+      />
+      <div class="popover-actions popover-actions-split">
+        <button id="slot-popover-unschedule" class="btn btn-danger-subtle btn-sm" type="button">Remove</button>
+        <div class="popover-actions-right">
+          <button id="slot-popover-clear" class="btn btn-subtle btn-sm" type="button">Clear note</button>
+          <button class="btn btn-primary btn-sm" type="submit">Save</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- Slot Label Edit Popover -->
+  <div id="slot-label-popover" class="popover hidden" role="dialog" aria-label="Rename slot row">
+    <form id="slot-label-form" class="popover-form">
+      <div class="popover-title">Rename Slot Row</div>
+      <input id="slot-label-input" class="field-input" type="text" maxlength="24" required />
+      <div class="popover-actions">
+        <button id="slot-label-cancel" class="btn btn-subtle btn-sm" type="button">Cancel</button>
+        <button class="btn btn-primary btn-sm" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Integrations & Backup Modal -->
+  <div id="integrations-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title" class="modal-title">Integrations &amp; Data</h2>
+          <p class="modal-subtitle">Connect future Notion / Google Calendar sync or import/export today.</p>
+        </div>
+        <button id="modal-close-btn" class="btn btn-icon" type="button" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-tabs" role="tablist">
+        <button class="modal-tab is-active" type="button" data-tab="sync">Cloud Sync (GitHub)</button>
+        <button class="modal-tab" type="button" data-tab="notion">Notion (Projects)</button>
+        <button class="modal-tab" type="button" data-tab="calendar">Calendar (Schedule)</button>
+        <button class="modal-tab" type="button" data-tab="backup">Data &amp; Backup</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 0: Cloud Sync (GitHub Gist) -->
+        <section id="tab-panel-sync" class="tab-panel">
+          <div class="integration-status-card">
+            <div>
+              <div class="integration-name">Private GitHub Gist Sync</div>
+              <div id="gist-status-meta" class="integration-meta">Sync projects and weekly slots across your PC and phone for free.</div>
+            </div>
+            <span id="gist-status-pill" class="badge-outline">Not Connected</span>
+          </div>
+
+          <div class="sync-guide-box">
+            <div class="sync-guide-title">Quick 3-Step Setup (PC + Phone)</div>
+            <ol class="sync-guide-steps">
+              <li>On GitHub, create a Personal Access Token with only the <code>gist</code> permission.</li>
+              <li>Paste your token below and click <strong>Create Private Gist &amp; Connect</strong>.</li>
+              <li>Click <strong>Copy Phone Setup Link</strong> and open it once on your phone to pair both devices.</li>
+            </ol>
+          </div>
+
+          <div class="modal-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="gist-token">GitHub Personal Access Token (stored in this browser only)</label>
+              <input id="gist-token" class="field-input" type="password" placeholder="ghp_... or github_pat_..." autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="gist-id">Private Gist ID (leave blank to create new, or paste ID)</label>
+              <input id="gist-id" class="field-input" type="text" placeholder="e.g. a1b2c3d4e5f6..." autocomplete="off" />
+            </div>
+            <div class="inline-actions">
+              <button id="btn-gist-create" class="btn btn-primary btn-sm" type="button">Create Private Gist &amp; Connect</button>
+              <button id="btn-gist-connect" class="btn btn-primary-outline btn-sm" type="button">Connect Existing Gist</button>
+              <button id="btn-gist-sync-now" class="btn btn-subtle btn-sm hidden" type="button">Sync Now</button>
+              <button id="btn-gist-copy-link" class="btn btn-subtle btn-sm hidden" type="button">Copy Phone Setup Link</button>
+              <button id="btn-gist-disconnect" class="btn btn-danger-subtle btn-sm hidden" type="button">Disconnect</button>
+            </div>
+            <div id="gist-sync-feedback" class="feedback-note hidden"></div>
+            <div class="sync-security-note">Keep your Phone Setup Link private — it includes your <code>gist</code> token for fast pairing.</div>
+          </div>
+        </section>
+
+        <!-- Tab 1: Notion -->
+        <section id="tab-panel-notion" class="tab-panel hidden">
+          <div class="integration-status-card">
+            <div>
+              <div class="integration-name">Notion Projects Database</div>
+              <div id="notion-server-status" class="integration-meta">Adapter ready — configure Database ID below or bulk paste projects now.</div>
+            </div>
+            <span id="notion-status-pill" class="badge-outline">Not Connected</span>
+          </div>
+
+          <form id="notion-config-form" class="modal-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="notion-db-id">Database ID</label>
+              <input id="notion-db-id" class="field-input" type="text" placeholder="e.g. 1a2b3c4d5e6f..." />
+            </div>
+            <div class="field-row-2">
+              <div class="field-group">
+                <label class="field-label" for="notion-title-prop">Title Property</label>
+                <input id="notion-title-prop" class="field-input" type="text" placeholder="Name" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="notion-status-filter">Status Filter (optional)</label>
+                <input id="notion-status-filter" class="field-input" type="text" placeholder="e.g. Active" />
+              </div>
+            </div>
+            <div class="inline-actions">
+              <button class="btn btn-subtle btn-sm" type="submit">Save Notion Config</button>
+              <button id="btn-notion-sync" class="btn btn-primary-outline btn-sm" type="button">Sync from Notion</button>
+            </div>
+            <div id="notion-sync-feedback" class="feedback-note hidden"></div>
+          </form>
+
+          <hr class="modal-divider" />
+
+          <div class="bulk-section">
+            <label class="field-label" for="bulk-projects-input">Bulk Paste Projects (one per line or comma-separated)</label>
+            <textarea
+              id="bulk-projects-input"
+              class="field-textarea"
+              rows="4"
+              placeholder="- Client Launch Reel&#10;- Website Motion Hero&#10;- YouTube Edit Ep. 12"
+            ></textarea>
+            <div class="inline-actions">
+              <button id="btn-bulk-add" class="btn btn-primary btn-sm" type="button">Add Projects to List</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2: Calendar -->
+        <section id="tab-panel-calendar" class="tab-panel hidden">
+          <div class="integration-status-card">
+            <div>
+              <div class="integration-name">Google Calendar Sync</div>
+              <div id="calendar-server-status" class="integration-meta">Adapter ready — export an .ics file for this week right now or wire OAuth later.</div>
+            </div>
+            <span id="calendar-status-pill" class="badge-outline">Export Ready</span>
+          </div>
+
+          <form id="calendar-config-form" class="modal-form-grid">
+            <div class="field-row-2">
+              <div class="field-group">
+                <label class="field-label" for="gcal-id">Target Calendar ID</label>
+                <input id="gcal-id" class="field-input" type="text" placeholder="primary" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="gcal-mode">Event Format</label>
+                <select id="gcal-mode" class="field-input">
+                  <option value="all-day">All-day blocks</option>
+                  <option value="time-blocks">Time blocks (90m from 09:00)</option>
+                </select>
+              </div>
+            </div>
+            <div class="inline-actions">
+              <button class="btn btn-subtle btn-sm" type="submit">Save Calendar Config</button>
+              <button id="btn-gcal-push" class="btn btn-primary-outline btn-sm" type="button">Push to Google Calendar</button>
+            </div>
+            <div id="calendar-sync-feedback" class="feedback-note hidden"></div>
+          </form>
+
+          <hr class="modal-divider" />
+
+          <div class="export-ics-box">
+            <div>
+              <div class="integration-name">Export Active Week (.ics)</div>
+              <div class="integration-meta">Import scheduled project slots directly into Google Calendar, Apple Calendar, or Outlook.</div>
+            </div>
+            <button id="btn-download-ics" class="btn btn-primary btn-sm" type="button">Download .ics for This Week</button>
+          </div>
+        </section>
+
+        <!-- Tab 3: Backup -->
+        <section id="tab-panel-backup" class="tab-panel hidden">
+          <div class="backup-grid">
+            <div class="backup-card">
+              <div class="integration-name">Export JSON Backup</div>
+              <p class="integration-meta">Save all projects, colors, slot layout, and every planned week into a portable JSON file.</p>
+              <button id="btn-export-json" class="btn btn-subtle btn-sm" type="button">Export JSON</button>
+            </div>
+            <div class="backup-card">
+              <div class="integration-name">Import JSON Backup</div>
+              <p class="integration-meta">Restore projects and weekly schedules from a previously exported JSON file.</p>
+              <button id="btn-import-json" class="btn btn-subtle btn-sm" type="button">Import JSON</button>
+              <input id="import-json-file" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+            <div class="backup-card backup-card-danger">
+              <div class="integration-name">Reset to Starter Data</div>
+              <p class="integration-meta">Restores the 5 starter studio projects and clears custom schedule changes.</p>
+              <button id="btn-reset-starter" class="btn btn-danger-subtle btn-sm" type="button">Reset Planner</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+</body>
+</html>
