@@ -25,13 +25,24 @@
 
     let currentSlotEl = null;
     let currentProjectsListEl = null;
+    let currentGroupEl = null;
     let insertIndicatorEl = null;
-    let currentReorderIndex = null;
 
-    function createIndicator() {
-      const el = document.createElement('div');
-      el.className = 'drop-insert-indicator';
-      return el;
+    // Resolved drop details for list targets
+    let listDrop = null; // { type: 'move', targetCategoryId, beforeProjectId } | { type: 'reorderCategory', toIndex }
+
+    function getIndicator() {
+      if (!insertIndicatorEl) {
+        insertIndicatorEl = document.createElement('div');
+        insertIndicatorEl.className = 'drop-insert-indicator';
+      }
+      return insertIndicatorEl;
+    }
+
+    function removeIndicator() {
+      if (insertIndicatorEl && insertIndicatorEl.parentNode) {
+        insertIndicatorEl.parentNode.removeChild(insertIndicatorEl);
+      }
     }
 
     function clearSlotPreview(slotEl) {
@@ -59,10 +70,12 @@
         }
         currentProjectsListEl = null;
       }
-      if (insertIndicatorEl && insertIndicatorEl.parentNode) {
-        insertIndicatorEl.parentNode.removeChild(insertIndicatorEl);
+      if (currentGroupEl) {
+        currentGroupEl.classList.remove('is-drop-into');
+        currentGroupEl = null;
       }
-      currentReorderIndex = null;
+      removeIndicator();
+      listDrop = null;
     }
 
     function cleanupDrag() {
@@ -74,7 +87,12 @@
         if (activeDrag.sourceEl) {
           activeDrag.sourceEl.classList.remove('is-drag-origin');
         }
-        document.body.classList.remove('is-dragging', 'is-dragging-from-slot', 'is-dragging-from-project');
+        document.body.classList.remove(
+          'is-dragging',
+          'is-dragging-from-slot',
+          'is-dragging-from-project',
+          'is-dragging-category'
+        );
         const cb = getCallbacks();
         if (cb && typeof cb.onDragEnd === 'function') {
           cb.onDragEnd(activeDrag);
@@ -84,12 +102,14 @@
       activeDrag = null;
     }
 
-    function buildGhost(sourceEl, rect, projectInfo) {
+    function buildGhost(sourceEl, rect, info) {
       const ghost = sourceEl.cloneNode(true);
       ghost.classList.remove('is-drag-origin', 'is-project-highlighted');
       ghost.classList.add('drag-ghost');
       ghost.removeAttribute('id');
-      ghost.querySelectorAll('[data-no-drag], .chip-actions, .slot-remove-btn').forEach((btn) => btn.remove());
+      ghost
+        .querySelectorAll('[data-no-drag], .chip-actions, .slot-remove-btn, .category-actions')
+        .forEach((btn) => btn.remove());
 
       ghost.style.position = 'fixed';
       ghost.style.left = '0px';
@@ -98,8 +118,9 @@
       ghost.style.margin = '0';
       ghost.style.pointerEvents = 'none';
       ghost.style.zIndex = '9999';
-      if (projectInfo && projectInfo.hex) {
-        ghost.style.setProperty('--chip-accent', projectInfo.hex);
+      if (info && info.hex) {
+        ghost.style.setProperty('--chip-accent', info.hex);
+        ghost.style.setProperty('--cat-accent', info.hex);
       }
 
       document.body.appendChild(ghost);
@@ -116,16 +137,106 @@
       activeDrag.ghostEl.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0) rotate(${tilt.toFixed(2)}deg) scale(1.02)`;
     }
 
-    function computeProjectReorderIndex(listEl, clientY) {
-      const chips = Array.from(listEl.querySelectorAll('[data-project-chip]'));
-      for (let i = 0; i < chips.length; i += 1) {
-        const box = chips[i].getBoundingClientRect();
-        const midY = box.top + box.height / 2;
-        if (clientY < midY) {
-          return { index: i, beforeEl: chips[i] };
+    function visibleGroups(listEl) {
+      return Array.from(listEl.querySelectorAll('[data-category-group]')).filter(
+        (g) => g.offsetParent !== null
+      );
+    }
+
+    function pickGroupAtY(groups, clientY) {
+      if (groups.length === 0) {
+        return null;
+      }
+      for (const g of groups) {
+        const box = g.getBoundingClientRect();
+        if (clientY >= box.top && clientY <= box.bottom) {
+          return g;
         }
       }
-      return { index: chips.length, beforeEl: null };
+      const firstBox = groups[0].getBoundingClientRect();
+      if (clientY < firstBox.top) {
+        return groups[0];
+      }
+      return groups[groups.length - 1];
+    }
+
+    function resolveProjectMove(listEl, clientY) {
+      const groups = visibleGroups(listEl);
+      const group = pickGroupAtY(groups, clientY);
+      if (!group) {
+        return null;
+      }
+      const rawCat = group.dataset.categoryId;
+      const targetCategoryId = rawCat && rawCat !== '__none' ? rawCat : null;
+      const collapsed = group.dataset.collapsed === 'true';
+      const manual = (group.dataset.sort || 'manual') === 'manual';
+
+      if (collapsed || !manual) {
+        currentGroupEl = group;
+        group.classList.add('is-drop-into');
+        return { type: 'move', targetCategoryId, beforeProjectId: null };
+      }
+
+      const body = group.querySelector('[data-category-body]') || group;
+      const chips = Array.from(body.querySelectorAll('[data-project-chip]')).filter(
+        (c) => c.dataset.projectId !== activeDrag.projectId
+      );
+      let beforeEl = null;
+      for (const chip of chips) {
+        const box = chip.getBoundingClientRect();
+        if (clientY < box.top + box.height / 2) {
+          beforeEl = chip;
+          break;
+        }
+      }
+      const indicator = getIndicator();
+      if (beforeEl) {
+        beforeEl.parentNode.insertBefore(indicator, beforeEl);
+      } else {
+        const emptyHint = body.querySelector('.category-empty');
+        if (emptyHint) {
+          body.insertBefore(indicator, emptyHint);
+        } else {
+          body.appendChild(indicator);
+        }
+      }
+      if (group.dataset.hasHeader === 'true') {
+        currentGroupEl = group;
+        group.classList.add('is-drop-into');
+      }
+      return {
+        type: 'move',
+        targetCategoryId,
+        beforeProjectId: beforeEl ? beforeEl.dataset.projectId : null,
+      };
+    }
+
+    function resolveCategoryReorder(listEl, clientY) {
+      const groups = visibleGroups(listEl).filter(
+        (g) => g.dataset.categoryId !== '__none' && g.dataset.categoryIndex !== undefined
+      );
+      if (groups.length === 0) {
+        return null;
+      }
+      let beforeGroup = null;
+      for (const g of groups) {
+        const box = g.getBoundingClientRect();
+        if (clientY < box.top + Math.min(box.height / 2, 22)) {
+          beforeGroup = g;
+          break;
+        }
+      }
+      const indicator = getIndicator();
+      let toIndex;
+      if (beforeGroup) {
+        beforeGroup.parentNode.insertBefore(indicator, beforeGroup);
+        toIndex = Number(beforeGroup.dataset.categoryIndex);
+      } else {
+        const last = groups[groups.length - 1];
+        last.parentNode.insertBefore(indicator, last.nextSibling);
+        toIndex = Number(last.dataset.categoryIndex) + 1;
+      }
+      return { type: 'reorderCategory', toIndex };
     }
 
     function hitTest(clientX, clientY, altKey) {
@@ -134,11 +245,11 @@
       let projectsListEl = null;
 
       for (const el of elements) {
-        if (!slotEl && el.dataset && el.dataset.dropType === 'slot') {
+        if (el.dataset && el.dataset.dropType === 'slot') {
           slotEl = el;
           break;
         }
-        if (!projectsListEl && el.dataset && el.dataset.dropType === 'projects-list') {
+        if (el.dataset && el.dataset.dropType === 'projects-list') {
           projectsListEl = el;
           break;
         }
@@ -146,9 +257,9 @@
 
       clearDropHighlights();
 
-      if (slotEl) {
+      if (slotEl && activeDrag.sourceType !== 'category') {
         currentSlotEl = slotEl;
-        const accentHex = activeDrag.projectInfo ? activeDrag.projectInfo.hex : '#2F6FED';
+        const accentHex = activeDrag.info ? activeDrag.info.hex : '#2F6FED';
         slotEl.classList.add('is-drop-target');
         slotEl.style.setProperty('--drop-accent', accentHex);
 
@@ -158,7 +269,6 @@
           activeDrag.sourceType === 'slot' &&
           activeDrag.fromDay === toDay &&
           activeDrag.fromIndex === toIndex;
-
         const isOccupied = slotEl.dataset.occupied === 'true';
 
         if (activeDrag.sourceType === 'slot' && altKey && !isSameSlot) {
@@ -168,36 +278,34 @@
         }
 
         const emptyPlaceholder = slotEl.querySelector('[data-slot-empty]');
-        if (emptyPlaceholder && activeDrag.projectInfo) {
-          emptyPlaceholder.dataset.previewLabel = activeDrag.projectInfo.name;
+        if (emptyPlaceholder && activeDrag.info) {
+          emptyPlaceholder.dataset.previewLabel = activeDrag.info.name;
         }
         return { type: 'slot', slotEl };
       }
 
       if (projectsListEl) {
         currentProjectsListEl = projectsListEl;
+
         if (activeDrag.sourceType === 'slot') {
           projectsListEl.classList.add('is-drop-unschedule');
           const panel = projectsListEl.closest('[data-projects-panel]');
           if (panel) {
             panel.classList.add('is-drop-unschedule');
           }
-          return { type: 'unschedule', projectsListEl };
+          return { type: 'unschedule' };
         }
 
         if (activeDrag.sourceType === 'project') {
           projectsListEl.classList.add('is-drop-reorder');
-          const { index, beforeEl } = computeProjectReorderIndex(projectsListEl, clientY);
-          currentReorderIndex = index;
-          if (!insertIndicatorEl) {
-            insertIndicatorEl = createIndicator();
-          }
-          if (beforeEl) {
-            projectsListEl.insertBefore(insertIndicatorEl, beforeEl);
-          } else {
-            projectsListEl.appendChild(insertIndicatorEl);
-          }
-          return { type: 'reorder', projectsListEl, index };
+          listDrop = resolveProjectMove(projectsListEl, clientY);
+          return listDrop;
+        }
+
+        if (activeDrag.sourceType === 'category') {
+          projectsListEl.classList.add('is-drop-reorder');
+          listDrop = resolveCategoryReorder(projectsListEl, clientY);
+          return listDrop;
         }
       }
 
@@ -206,21 +314,29 @@
 
     function activateDrag(e) {
       const cb = getCallbacks();
-      const projectInfo =
-        cb && typeof cb.getProjectInfo === 'function'
-          ? cb.getProjectInfo(pendingDrag.projectId)
-          : { name: 'Project', hex: '#2F6FED' };
+      let info = { name: 'Project', hex: '#2F6FED' };
+      if (pendingDrag.sourceType === 'category') {
+        if (cb && typeof cb.getCategoryInfo === 'function') {
+          info = cb.getCategoryInfo(pendingDrag.categoryId) || info;
+        }
+      } else if (cb && typeof cb.getProjectInfo === 'function') {
+        info = cb.getProjectInfo(pendingDrag.projectId) || info;
+      }
 
-      const ghostEl = buildGhost(pendingDrag.sourceEl, pendingDrag.rect, projectInfo);
+      const ghostEl = buildGhost(pendingDrag.sourceEl, pendingDrag.rect, info);
       pendingDrag.sourceEl.classList.add('is-drag-origin');
-      document.body.classList.add(
-        'is-dragging',
-        pendingDrag.sourceType === 'slot' ? 'is-dragging-from-slot' : 'is-dragging-from-project'
-      );
+      const typeClass =
+        pendingDrag.sourceType === 'slot'
+          ? 'is-dragging-from-slot'
+          : pendingDrag.sourceType === 'category'
+            ? 'is-dragging-category'
+            : 'is-dragging-from-project';
+      document.body.classList.add('is-dragging', typeClass);
 
       activeDrag = {
         ...pendingDrag,
-        projectInfo,
+        info,
+        projectInfo: info,
         ghostEl,
         lastX: e.clientX,
         smoothVx: 0,
@@ -249,7 +365,15 @@
 
       const sourceType = sourceEl.dataset.dragSource;
       const projectId = sourceEl.dataset.projectId;
-      if (!sourceType || !projectId) {
+      const categoryId = sourceEl.dataset.categoryId;
+      if (!sourceType) {
+        return;
+      }
+      if (sourceType === 'category') {
+        if (!categoryId || categoryId === '__none') {
+          return;
+        }
+      } else if (!projectId) {
         return;
       }
 
@@ -257,7 +381,9 @@
       pendingDrag = {
         pointerId: e.pointerId,
         sourceType,
-        projectId,
+        projectId: projectId || null,
+        categoryId: categoryId || null,
+        categoryIndex: sourceType === 'category' ? Number(sourceEl.dataset.categoryIndex) : -1,
         projectIndex: sourceType === 'project' ? Number(sourceEl.dataset.projectIndex) : -1,
         fromDay: sourceType === 'slot' ? sourceEl.dataset.dayKey : null,
         fromIndex: sourceType === 'slot' ? Number(sourceEl.dataset.slotIndex) : -1,
@@ -325,10 +451,16 @@
               fromIndex: activeDrag.fromIndex,
               projectId: activeDrag.projectId,
             });
-          } else if (target.type === 'reorder' && typeof cb.onDropReorderProject === 'function') {
-            cb.onDropReorderProject({
-              fromIndex: activeDrag.projectIndex,
-              toIndex: currentReorderIndex,
+          } else if (target.type === 'move' && typeof cb.onDropMoveProject === 'function') {
+            cb.onDropMoveProject({
+              projectId: activeDrag.projectId,
+              targetCategoryId: target.targetCategoryId,
+              beforeProjectId: target.beforeProjectId,
+            });
+          } else if (target.type === 'reorderCategory' && typeof cb.onDropReorderCategory === 'function') {
+            cb.onDropReorderCategory({
+              fromIndex: activeDrag.categoryIndex,
+              toIndex: target.toIndex,
             });
           }
         }
@@ -357,6 +489,9 @@
     return {
       wasJustDragged() {
         return Date.now() < justDraggedUntil;
+      },
+      isDragging() {
+        return Boolean(activeDrag);
       },
       destroy() {
         cleanupDrag();

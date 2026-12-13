@@ -24,7 +24,54 @@
     lastSyncPullAt: 0,
     isApplyingRemoteSync: false,
     dnd: null,
+    uiPrefs: { collapsed: {}, filter: [] },
+    editingCategoryId: null, // null = creating
+    categoryDraftColor: Store.PALETTE[0].id,
+    sortGroupId: null,
   };
+
+  const UI_PREFS_KEY = 'week_planner_ui_v1';
+  const NONE_GROUP = '__none';
+
+  function loadUiPrefs() {
+    try {
+      const raw = window.localStorage.getItem(UI_PREFS_KEY);
+      if (!raw) {
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      appState.uiPrefs = {
+        collapsed: parsed && typeof parsed.collapsed === 'object' && parsed.collapsed ? parsed.collapsed : {},
+        filter: parsed && Array.isArray(parsed.filter) ? parsed.filter.filter((x) => typeof x === 'string') : [],
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  function saveUiPrefs() {
+    try {
+      window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify(appState.uiPrefs));
+    } catch {
+      // ignore
+    }
+  }
+
+  function groupIdOf(project) {
+    return project && project.categoryId ? project.categoryId : NONE_GROUP;
+  }
+
+  function activeFilter() {
+    // Drop filter entries for categories that no longer exist
+    const state = appState.store.getState();
+    const valid = new Set([NONE_GROUP, ...state.categories.map((c) => c.id)]);
+    return appState.uiPrefs.filter.filter((id) => valid.has(id));
+  }
+
+  function passesFilter(groupId) {
+    const f = activeFilter();
+    return f.length === 0 || f.includes(groupId);
+  }
 
   const dom = {};
 
@@ -50,6 +97,20 @@
 
     dom.projectsCount = document.getElementById('projects-count');
     dom.btnBulkOpen = document.getElementById('btn-bulk-open');
+    dom.btnAddCategory = document.getElementById('btn-add-category');
+    dom.categoryFilterBar = document.getElementById('category-filter-bar');
+    dom.quickAddCategory = document.getElementById('quick-add-category');
+    dom.pdCategory = document.getElementById('pd-category');
+    dom.pdDone = document.getElementById('pd-done');
+    dom.categorySortPopover = document.getElementById('category-sort-popover');
+    dom.categoryModal = document.getElementById('category-modal');
+    dom.categoryForm = document.getElementById('category-form');
+    dom.categoryModalTitle = document.getElementById('category-modal-title');
+    dom.catAccentBar = document.getElementById('cat-accent-bar');
+    dom.catName = document.getElementById('cat-name');
+    dom.catColors = document.getElementById('cat-colors');
+    dom.catDeleteBtn = document.getElementById('cat-delete-btn');
+    dom.catCancelBtn = document.getElementById('cat-cancel-btn');
     dom.quickAddForm = document.getElementById('quick-add-form');
     dom.quickColorBtn = document.getElementById('quick-color-btn');
     dom.quickColorDot = document.getElementById('quick-color-dot');
@@ -315,57 +376,251 @@
     return `<div class="project-meta-row">${pills.join('')}</div>`;
   }
 
+  const SORT_LABELS = { manual: 'Manual', name: 'A–Z', deadline: 'Deadline', recent: 'Recent' };
+
+  function renderProjectChip(project, globalIndex) {
+    const hex = colorHex(project.color);
+    const isDone = Boolean(project.done);
+    const days = appState.store.getProjectScheduleDays(appState.activeWeekKey, project.id);
+    const badgesHtml = days.length
+      ? `<div class="project-day-badges">${days
+          .map((d) => `<span class="day-mini-badge" title="Scheduled ${escapeHtml(d.label)}">${escapeHtml(d.badge)}</span>`)
+          .join('')}</div>`
+      : '';
+    const metaHtml = buildProjectMetaHtml(project);
+
+    return `
+      <div
+        class="project-chip${isDone ? ' is-done' : ''}"
+        data-drag-source="project"
+        data-project-chip="true"
+        data-project-id="${escapeHtml(project.id)}"
+        data-project-index="${globalIndex}"
+        style="--chip-accent: ${hex};"
+        title="Double-click to open Scope, Process &amp; Deadline"
+      >
+        <span class="drag-grip" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></span>
+        <button
+          class="project-done-btn${isDone ? ' is-checked' : ''}"
+          type="button"
+          data-no-drag
+          data-action="toggle-project-done"
+          data-project-id="${escapeHtml(project.id)}"
+          aria-pressed="${isDone ? 'true' : 'false'}"
+          aria-label="${isDone ? 'Mark' : 'Mark'} ${escapeHtml(project.name)} as ${isDone ? 'not done' : 'done'}"
+          title="${isDone ? 'Mark as not done' : 'Mark as done'}"
+        >
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.5l3.2 3.2L13 4.8"/></svg>
+        </button>
+        <div class="project-main">
+          <span class="project-name" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
+          ${metaHtml}
+        </div>
+        ${badgesHtml}
+        <div class="chip-actions" data-no-drag>
+          <button class="chip-icon-btn" type="button" data-action="edit-project" data-project-id="${escapeHtml(project.id)}" title="Open Scope, Process &amp; Deadline" aria-label="Edit ${escapeHtml(project.name)}">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
+          </button>
+          <button class="chip-icon-btn" type="button" data-action="delete-project" data-project-id="${escapeHtml(project.id)}" title="Delete project" aria-label="Delete ${escapeHtml(project.name)}">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderGroup({ id, name, hex, sort, index, projects, indexMap, showHeader, isEmptyNone }) {
+    const collapsed = showHeader && Boolean(appState.uiPrefs.collapsed[id]);
+    const chipsHtml = projects.map((p) => renderProjectChip(p, indexMap.get(p.id))).join('');
+    const emptyText = id === NONE_GROUP ? 'Drag projects here to remove them from a category' : 'Drag projects here';
+    const bodyHtml = chipsHtml || `<div class="category-empty">${emptyText}</div>`;
+    const isRealCategory = id !== NONE_GROUP;
+    const sortBadge = sort !== 'manual' ? `<span class="category-sort-badge" title="Sorted by ${escapeHtml(SORT_LABELS[sort])}">${escapeHtml(SORT_LABELS[sort])}</span>` : '';
+
+    const headerHtml = showHeader
+      ? `
+        <div
+          class="category-header"
+          ${isRealCategory ? `data-drag-source="category" data-category-id="${escapeHtml(id)}" data-category-index="${index}"` : `data-category-id="${NONE_GROUP}"`}
+          data-category-toggle="${escapeHtml(id)}"
+          title="${isRealCategory ? 'Click to open or close · drag to reorder' : 'Click to open or close'}"
+        >
+          <span class="category-caret" aria-hidden="true">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8L6 12.5"/></svg>
+          </span>
+          <span class="category-dot" aria-hidden="true"></span>
+          <span class="category-name">${escapeHtml(name)}</span>
+          <span class="count-badge">${projects.length}</span>
+          ${sortBadge}
+          <div class="category-actions" data-no-drag>
+            <button class="chip-icon-btn" type="button" data-action="category-add-project" data-category-id="${escapeHtml(id)}" title="Add a project to ${escapeHtml(name)}" aria-label="Add project to ${escapeHtml(name)}">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            </button>
+            <button class="chip-icon-btn" type="button" data-action="category-sort" data-category-id="${escapeHtml(id)}" title="Sort projects" aria-label="Sort ${escapeHtml(name)}">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v10M2.8 10.8L5 13l2.2-2.2M11 13V3M8.8 5.2L11 3l2.2 2.2"/></svg>
+            </button>
+            ${
+              isRealCategory
+                ? `<button class="chip-icon-btn" type="button" data-action="category-edit" data-category-id="${escapeHtml(id)}" title="Rename, recolor or delete" aria-label="Edit ${escapeHtml(name)}">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
+                  </button>`
+                : ''
+            }
+          </div>
+        </div>
+      `
+      : '';
+
+    const classes = ['category-group'];
+    if (!showHeader) classes.push('is-headless');
+    if (isEmptyNone) classes.push('is-empty-none');
+
+    return `
+      <div
+        class="${classes.join(' ')}"
+        data-category-group
+        data-category-id="${escapeHtml(id)}"
+        ${isRealCategory ? `data-category-index="${index}"` : ''}
+        data-collapsed="${collapsed ? 'true' : 'false'}"
+        data-sort="${escapeHtml(sort)}"
+        data-has-header="${showHeader ? 'true' : 'false'}"
+        style="--cat-accent: ${hex};"
+      >
+        ${headerHtml}
+        <div class="category-body" data-category-body>${bodyHtml}</div>
+      </div>
+    `;
+  }
+
   function renderProjects(state) {
     const projects = state.projects;
+    const categories = state.categories || [];
     dom.projectsCount.textContent = String(projects.length);
 
-    if (projects.length === 0) {
+    if (projects.length === 0 && categories.length === 0) {
       dom.projectsList.innerHTML =
         '<div class="empty-projects-state">No projects yet.<br>Add one above or use <strong>+ Bulk</strong>.</div>';
       return;
     }
 
-    const html = projects
-      .map((project, index) => {
-        const hex = colorHex(project.color);
-        const days = appState.store.getProjectScheduleDays(appState.activeWeekKey, project.id);
-        const badgesHtml = days.length
-          ? `<div class="project-day-badges">${days
-              .map((d) => `<span class="day-mini-badge" title="Scheduled ${escapeHtml(d.label)}">${escapeHtml(d.badge)}</span>`)
-              .join('')}</div>`
-          : '';
-        const metaHtml = buildProjectMetaHtml(project);
+    const indexMap = new Map(projects.map((p, idx) => [p.id, idx]));
+    const parts = [];
 
-        return `
-          <div
-            class="project-chip"
-            data-drag-source="project"
-            data-project-chip="true"
-            data-project-id="${escapeHtml(project.id)}"
-            data-project-index="${index}"
-            style="--chip-accent: ${hex};"
-            title="Double-click to open Scope, Process &amp; Deadline"
-          >
-            <span class="drag-grip" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></span>
-            <div class="project-main">
-              <span class="project-name" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
-              ${metaHtml}
-            </div>
-            ${badgesHtml}
-            <div class="chip-actions" data-no-drag>
-              <button class="chip-icon-btn" type="button" data-action="edit-project" data-project-id="${escapeHtml(project.id)}" title="Open Scope, Process &amp; Deadline" aria-label="Edit ${escapeHtml(project.name)}">
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
-              </button>
-              <button class="chip-icon-btn" type="button" data-action="delete-project" data-project-id="${escapeHtml(project.id)}" title="Delete project" aria-label="Delete ${escapeHtml(project.name)}">
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-              </button>
-            </div>
-          </div>
-        `;
-      })
+    if (categories.length === 0) {
+      parts.push(
+        renderGroup({
+          id: NONE_GROUP,
+          name: 'Projects',
+          hex: 'transparent',
+          sort: state.settings.uncategorizedSort || 'manual',
+          index: -1,
+          projects: Store.getSortedGroupProjects(projects, null, state.settings.uncategorizedSort),
+          indexMap,
+          showHeader: false,
+          isEmptyNone: false,
+        })
+      );
+    } else {
+      categories.forEach((cat, idx) => {
+        if (!passesFilter(cat.id)) {
+          return;
+        }
+        parts.push(
+          renderGroup({
+            id: cat.id,
+            name: cat.name,
+            hex: colorHex(cat.color),
+            sort: cat.sort || 'manual',
+            index: idx,
+            projects: Store.getSortedGroupProjects(projects, cat.id, cat.sort),
+            indexMap,
+            showHeader: true,
+            isEmptyNone: false,
+          })
+        );
+      });
+
+      if (passesFilter(NONE_GROUP)) {
+        const noneProjects = Store.getSortedGroupProjects(projects, null, state.settings.uncategorizedSort);
+        parts.push(
+          renderGroup({
+            id: NONE_GROUP,
+            name: 'Uncategorized',
+            hex: '#8C8C96',
+            sort: state.settings.uncategorizedSort || 'manual',
+            index: -1,
+            projects: noneProjects,
+            indexMap,
+            showHeader: true,
+            isEmptyNone: noneProjects.length === 0,
+          })
+        );
+      }
+
+      if (parts.length === 0) {
+        parts.push('<div class="empty-projects-state">No categories match this filter.</div>');
+      }
+    }
+
+    dom.projectsList.innerHTML = parts.join('');
+  }
+
+  function renderCategoryFilterBar(state) {
+    const categories = state.categories || [];
+    if (categories.length === 0) {
+      dom.categoryFilterBar.classList.add('hidden');
+      dom.categoryFilterBar.innerHTML = '';
+      return;
+    }
+    const filter = activeFilter();
+    const counts = new Map();
+    for (const p of state.projects) {
+      const gid = groupIdOf(p);
+      counts.set(gid, (counts.get(gid) || 0) + 1);
+    }
+
+    const pills = [
+      `<button type="button" class="filter-pill ${filter.length === 0 ? 'is-active' : ''}" data-filter-id="__all">All</button>`,
+      ...categories.map(
+        (c) =>
+          `<button type="button" class="filter-pill ${filter.includes(c.id) ? 'is-active' : ''}" data-filter-id="${escapeHtml(c.id)}" style="--cat-accent:${colorHex(c.color)}"><span class="category-dot"></span>${escapeHtml(c.name)}<span class="filter-count">${counts.get(c.id) || 0}</span></button>`
+      ),
+    ];
+    if ((counts.get(NONE_GROUP) || 0) > 0 || filter.includes(NONE_GROUP)) {
+      pills.push(
+        `<button type="button" class="filter-pill ${filter.includes(NONE_GROUP) ? 'is-active' : ''}" data-filter-id="${NONE_GROUP}" style="--cat-accent:#8C8C96"><span class="category-dot"></span>Uncategorized<span class="filter-count">${counts.get(NONE_GROUP) || 0}</span></button>`
+      );
+    }
+    dom.categoryFilterBar.innerHTML = pills.join('');
+    dom.categoryFilterBar.classList.remove('hidden');
+  }
+
+  function fillCategorySelect(selectEl, selectedId) {
+    const state = appState.store.getState();
+    const categories = state.categories || [];
+    const options = ['<option value="">No category</option>']
+      .concat(categories.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`))
       .join('');
+    selectEl.innerHTML = options;
+    const exists = categories.some((c) => c.id === selectedId);
+    selectEl.value = exists ? selectedId : '';
+  }
 
-    dom.projectsList.innerHTML = html;
+  function renderQuickAddCategory(state) {
+    const categories = state.categories || [];
+    if (categories.length === 0) {
+      dom.quickAddCategory.classList.add('hidden');
+      dom.quickAddCategory.innerHTML = '<option value="">No category</option>';
+      return;
+    }
+    let current = dom.quickAddCategory.value;
+    // If exactly one real category is filtered, default new projects into it
+    const filter = activeFilter().filter((id) => id !== NONE_GROUP);
+    if (!current && filter.length === 1 && activeFilter().length === 1) {
+      current = filter[0];
+    }
+    fillCategorySelect(dom.quickAddCategory, current);
+    dom.quickAddCategory.classList.remove('hidden');
   }
 
   function renderCalendarTable(state, weekDays) {
@@ -419,8 +674,13 @@
           }
 
           const hex = colorHex(project.color);
+          const dimmed = !passesFilter(groupIdOf(project));
+          const isDone = Boolean(project.done);
           const noteHtml = entry.note
             ? `<div class="slot-chip-note" title="${escapeHtml(entry.note)}">${escapeHtml(entry.note)}</div>`
+            : '';
+          const doneBadgeHtml = isDone
+            ? '<span class="slot-done-badge" title="Completed" aria-label="Completed"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.5l3.2 3.2L13 4.8"/></svg></span>'
             : '';
 
           return `
@@ -433,7 +693,7 @@
             >
               <div class="slot-box">
                 <div
-                  class="slot-chip"
+                  class="slot-chip${dimmed ? ' is-filtered-out' : ''}${isDone ? ' is-done' : ''}"
                   data-drag-source="slot"
                   data-slot-chip="true"
                   data-project-id="${escapeHtml(project.id)}"
@@ -442,7 +702,7 @@
                   style="--chip-accent: ${hex};"
                 >
                   <div class="slot-chip-header">
-                    <span class="slot-chip-title" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
+                    <span class="slot-chip-title-wrap">${doneBadgeHtml}<span class="slot-chip-title" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span></span>
                     <button
                       class="slot-remove-btn"
                       type="button"
@@ -488,6 +748,8 @@
     const state = appState.store.getState();
     const weekDays = Store.getWeekDays(appState.activeWeekKey, state.settings.showWeekends);
     renderToolbar(state, weekDays);
+    renderCategoryFilterBar(state);
+    renderQuickAddCategory(state);
     renderProjects(state);
     renderCalendarTable(state, weekDays);
     syncModalFields(state);
@@ -611,6 +873,9 @@
     };
 
     dom.pdName.value = appState.detailDraft.name;
+    dom.pdDone.checked = Boolean(project.done);
+    fillCategorySelect(dom.pdCategory, project.categoryId || '');
+    dom.pdCategory.closest('.pd-category-row').classList.toggle('hidden', (appState.store.getState().categories || []).length === 0);
     dom.pdScope.value = appState.detailDraft.scope;
     dom.pdDeadline.value = appState.detailDraft.deadline;
     dom.pdTaskInput.value = '';
@@ -668,6 +933,8 @@
       scope: dom.pdScope.value,
       process: appState.detailDraft.process,
       deadline: dom.pdDeadline.value,
+      categoryId: dom.pdCategory.value || null,
+      done: Boolean(dom.pdDone.checked),
     });
 
     closeProjectDetailModal();
@@ -677,8 +944,63 @@
   function closeAllPopovers() {
     dom.slotPopover.classList.add('hidden');
     dom.slotLabelPopover.classList.add('hidden');
+    closeSortPopover();
     appState.activeSlotTarget = null;
     appState.activeSlotLabelIndex = null;
+  }
+
+  function openSortPopover(groupId, anchorEl) {
+    const state = appState.store.getState();
+    const current =
+      groupId === NONE_GROUP
+        ? state.settings.uncategorizedSort || 'manual'
+        : ((state.categories || []).find((c) => c.id === groupId) || {}).sort || 'manual';
+    dom.slotPopover.classList.add('hidden');
+    dom.slotLabelPopover.classList.add('hidden');
+    appState.sortGroupId = groupId;
+    dom.categorySortPopover.querySelectorAll('[data-sort-mode]').forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.sortMode === current);
+    });
+    placePopoverNear(dom.categorySortPopover, anchorEl.getBoundingClientRect());
+  }
+
+  function closeSortPopover() {
+    if (dom.categorySortPopover) {
+      dom.categorySortPopover.classList.add('hidden');
+    }
+    appState.sortGroupId = null;
+  }
+
+  function renderCategoryModalColors() {
+    dom.catAccentBar.style.background = colorHex(appState.categoryDraftColor);
+    dom.catColors.innerHTML = Store.PALETTE.map(
+      (c) =>
+        `<button type="button" class="swatch-btn ${c.id === appState.categoryDraftColor ? 'is-selected' : ''}" data-color-id="${c.id}" style="background:${c.hex}" title="${c.label}" aria-label="${c.label}"></button>`
+    ).join('');
+  }
+
+  function openCategoryModal(categoryId) {
+    closeAllPopovers();
+    const state = appState.store.getState();
+    const cat = categoryId ? (state.categories || []).find((c) => c.id === categoryId) : null;
+    appState.editingCategoryId = cat ? cat.id : null;
+    appState.categoryDraftColor = cat
+      ? cat.color
+      : Store.PALETTE[(state.categories || []).length % Store.PALETTE.length].id;
+    dom.categoryModalTitle.textContent = cat ? 'Edit Category' : 'New Category';
+    dom.catName.value = cat ? cat.name : '';
+    dom.catDeleteBtn.classList.toggle('hidden', !cat);
+    renderCategoryModalColors();
+    dom.categoryModal.classList.remove('hidden');
+    dom.catName.focus();
+    dom.catName.select();
+  }
+
+  function closeCategoryModal() {
+    if (dom.categoryModal) {
+      dom.categoryModal.classList.add('hidden');
+    }
+    appState.editingCategoryId = null;
   }
 
   function placePopoverNear(popoverEl, anchorRect) {
@@ -922,8 +1244,13 @@
         return;
       }
       const color = Store.PALETTE[appState.quickColorIndex % Store.PALETTE.length].id;
-      const created = appState.store.addProject(name, color);
+      const created = appState.store.addProject(name, color, dom.quickAddCategory.value || null);
       if (created) {
+        if (created.categoryId && appState.uiPrefs.collapsed[created.categoryId]) {
+          delete appState.uiPrefs.collapsed[created.categoryId];
+          saveUiPrefs();
+          renderAll();
+        }
         dom.quickAddInput.value = '';
         appState.quickColorIndex = (appState.quickColorIndex + 1) % Store.PALETTE.length;
         updateQuickColorSwatch();
@@ -951,10 +1278,44 @@
     dom.projectsList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) {
+        const header = e.target.closest('[data-category-toggle]');
+        if (header && !(appState.dnd && appState.dnd.wasJustDragged())) {
+          const gid = header.dataset.categoryToggle;
+          if (appState.uiPrefs.collapsed[gid]) {
+            delete appState.uiPrefs.collapsed[gid];
+          } else {
+            appState.uiPrefs.collapsed[gid] = true;
+          }
+          saveUiPrefs();
+          renderAll();
+        }
         return;
       }
       const action = btn.dataset.action;
       const projectId = btn.dataset.projectId;
+      const categoryId = btn.dataset.categoryId;
+      if (action === 'category-add-project') {
+        if (appState.uiPrefs.collapsed[categoryId]) {
+          delete appState.uiPrefs.collapsed[categoryId];
+          saveUiPrefs();
+          renderAll();
+        }
+        dom.quickAddCategory.value = categoryId === NONE_GROUP ? '' : categoryId;
+        dom.quickAddInput.focus();
+        return;
+      }
+      if (action === 'category-sort') {
+        openSortPopover(categoryId, btn);
+        return;
+      }
+      if (action === 'category-edit') {
+        openCategoryModal(categoryId);
+        return;
+      }
+      if (action === 'toggle-project-done') {
+        appState.store.toggleProjectDone(projectId);
+        return;
+      }
       if (action === 'edit-project') {
         openProjectDetailModal(projectId);
       } else if (action === 'delete-project') {
@@ -973,6 +1334,79 @@
       const chip = e.target.closest('[data-project-chip]');
       if (chip) {
         openProjectDetailModal(chip.dataset.projectId);
+      }
+    });
+
+    // Categories: create, filter, sort, edit
+    dom.btnAddCategory.addEventListener('click', () => openCategoryModal(null));
+
+    dom.categoryFilterBar.addEventListener('click', (e) => {
+      const pill = e.target.closest('[data-filter-id]');
+      if (!pill) {
+        return;
+      }
+      const id = pill.dataset.filterId;
+      if (id === '__all') {
+        appState.uiPrefs.filter = [];
+      } else {
+        const current = activeFilter();
+        appState.uiPrefs.filter = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+      }
+      saveUiPrefs();
+      renderAll();
+    });
+
+    dom.categorySortPopover.addEventListener('click', (e) => {
+      const opt = e.target.closest('[data-sort-mode]');
+      if (!opt || !appState.sortGroupId) {
+        return;
+      }
+      appState.store.setGroupSort(appState.sortGroupId, opt.dataset.sortMode);
+      closeSortPopover();
+    });
+
+    dom.catColors.addEventListener('click', (e) => {
+      const swatch = e.target.closest('[data-color-id]');
+      if (!swatch) {
+        return;
+      }
+      appState.categoryDraftColor = swatch.dataset.colorId;
+      renderCategoryModalColors();
+    });
+
+    dom.categoryForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = dom.catName.value.trim();
+      if (!name) {
+        dom.catName.focus();
+        return;
+      }
+      if (appState.editingCategoryId) {
+        appState.store.updateCategory(appState.editingCategoryId, { name, color: appState.categoryDraftColor });
+      } else {
+        const created = appState.store.addCategory(name, appState.categoryDraftColor);
+        if (created) {
+          showToast(`Created category "${created.name}" — drag projects onto it`);
+        }
+      }
+      closeCategoryModal();
+    });
+
+    dom.catCancelBtn.addEventListener('click', closeCategoryModal);
+    dom.categoryModal.addEventListener('click', (e) => {
+      if (e.target === dom.categoryModal) {
+        closeCategoryModal();
+      }
+    });
+
+    dom.catDeleteBtn.addEventListener('click', () => {
+      if (!appState.editingCategoryId) {
+        return;
+      }
+      const deleted = appState.store.deleteCategory(appState.editingCategoryId);
+      closeCategoryModal();
+      if (deleted) {
+        showToast(`Deleted category "${deleted.name}" — its projects moved to Uncategorized`, { showUndo: true });
       }
     });
 
@@ -1266,7 +1700,7 @@
         showToast('Paste at least one project name first');
         return;
       }
-      const res = appState.store.bulkAddProjects(names);
+      const res = appState.store.bulkAddProjects(names, dom.quickAddCategory.value || null);
       dom.bulkProjectsInput.value = '';
       showToast(
         `Added ${res.added} project${res.added === 1 ? '' : 's'}${res.skipped ? ` (${res.skipped} duplicate skipped)` : ''}`,
@@ -1359,8 +1793,9 @@
     document.addEventListener('pointerdown', (e) => {
       const inPopover =
         dom.slotPopover.contains(e.target) ||
-        dom.slotLabelPopover.contains(e.target);
-      if (!inPopover && !e.target.closest('[data-action="edit-slot-label"], [data-slot-chip]')) {
+        dom.slotLabelPopover.contains(e.target) ||
+        dom.categorySortPopover.contains(e.target);
+      if (!inPopover && !e.target.closest('[data-action="edit-slot-label"], [data-slot-chip], [data-action="category-sort"]')) {
         closeAllPopovers();
       }
     });
@@ -1368,6 +1803,7 @@
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeAllPopovers();
+        closeCategoryModal();
         closeProjectDetailModal();
         closeIntegrationsModal();
         return;
@@ -1419,6 +1855,16 @@
             }
             return { name: p.name, hex: colorHex(p.color) };
           },
+          getCategoryInfo(categoryId) {
+            const c = (appState.store.getState().categories || []).find((x) => x.id === categoryId);
+            return c ? { name: c.name, hex: colorHex(c.color) } : { name: 'Category', hex: Store.PALETTE[0].hex };
+          },
+          onDropMoveProject({ projectId, targetCategoryId, beforeProjectId }) {
+            appState.store.moveProject(projectId, targetCategoryId, beforeProjectId);
+          },
+          onDropReorderCategory({ fromIndex, toIndex }) {
+            appState.store.reorderCategory(fromIndex, toIndex);
+          },
           onDragStart() {
             closeAllPopovers();
           },
@@ -1446,6 +1892,7 @@
 
   async function bootstrap() {
     cacheDom();
+    loadUiPrefs();
     updateQuickColorSwatch();
 
     const pairingResult = GistSyncAdapter.consumePairingHash();

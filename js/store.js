@@ -170,8 +170,10 @@
         slotLabels: defaultSlotLabels(DEFAULT_SLOT_COUNT),
         showWeekends: false,
         theme: 'light',
+        uncategorizedSort: 'manual',
       },
-      projects,
+      categories: [],
+      projects: projects.map((p) => ({ ...p, categoryId: null, done: false })),
       weeks: {
         [activeWeekKey]: {
           slots: weekSlots,
@@ -229,9 +231,56 @@
     return out;
   }
 
+  const SORT_MODES = ['manual', 'name', 'deadline', 'recent'];
+
+  function validSortMode(mode) {
+    return SORT_MODES.includes(mode) ? mode : 'manual';
+  }
+
+  function getSortedGroupProjects(projects, categoryId, sortMode) {
+    const target = categoryId || null;
+    const list = (projects || []).filter((p) => (p.categoryId || null) === target);
+    const mode = validSortMode(sortMode);
+    if (mode === 'name') {
+      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    } else if (mode === 'deadline') {
+      list.sort((a, b) => {
+        if (!a.deadline && !b.deadline) return 0;
+        if (!a.deadline) return 1;
+        if (!b.deadline) return -1;
+        return a.deadline.localeCompare(b.deadline);
+      });
+    } else if (mode === 'recent') {
+      list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    }
+    return list;
+  }
+
   function normalizeState(raw) {
     if (!raw || typeof raw !== 'object') {
       return createStarterState();
+    }
+
+    const categories = [];
+    const categoryIds = new Set();
+    if (Array.isArray(raw.categories)) {
+      for (const c of raw.categories) {
+        if (!c || typeof c !== 'object' || typeof c.name !== 'string' || !c.name.trim()) {
+          continue;
+        }
+        const cid = typeof c.id === 'string' && c.id.trim() ? c.id.trim() : makeId('cat');
+        if (categoryIds.has(cid) || cid === '__none') {
+          continue;
+        }
+        categoryIds.add(cid);
+        categories.push({
+          id: cid,
+          name: c.name.trim(),
+          color: validColorId(c.color),
+          sort: validSortMode(c.sort),
+          createdAt: c.createdAt || new Date().toISOString(),
+        });
+      }
     }
 
     const rawSettings = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
@@ -260,6 +309,8 @@
           scope: typeof p.scope === 'string' ? p.scope : '',
           process: normalizeProcessList(p.process),
           deadline: normalizeDeadline(p.deadline),
+          categoryId: typeof p.categoryId === 'string' && categoryIds.has(p.categoryId) ? p.categoryId : null,
+          done: Boolean(p.done),
           source: p.source === 'notion' ? 'notion' : 'local',
           externalId: p.externalId || null,
           externalUrl: p.externalUrl || null,
@@ -308,7 +359,9 @@
         slotLabels,
         showWeekends: Boolean(rawSettings.showWeekends),
         theme: rawSettings.theme === 'dark' ? 'dark' : 'light',
+        uncategorizedSort: validSortMode(rawSettings.uncategorizedSort),
       },
+      categories,
       projects,
       weeks,
       integrations: {
@@ -440,7 +493,11 @@
       return PALETTE[state.projects.length % PALETTE.length].id;
     }
 
-    function addProject(name, color) {
+    function validCategoryId(categoryId) {
+      return typeof categoryId === 'string' && state.categories.some((c) => c.id === categoryId) ? categoryId : null;
+    }
+
+    function addProject(name, color, categoryId = null) {
       const trimmed = String(name || '').trim();
       if (!trimmed) {
         return null;
@@ -453,6 +510,8 @@
         scope: '',
         process: [],
         deadline: '',
+        categoryId: validCategoryId(categoryId),
+        done: false,
         source: 'local',
         externalId: null,
         externalUrl: null,
@@ -464,10 +523,11 @@
       return project;
     }
 
-    function bulkAddProjects(names) {
+    function bulkAddProjects(names, categoryId = null) {
       if (!Array.isArray(names) || names.length === 0) {
         return { added: 0, skipped: 0 };
       }
+      const targetCategory = validCategoryId(categoryId);
       let added = 0;
       let skipped = 0;
       commit((draft) => {
@@ -491,6 +551,8 @@
             scope: '',
             process: [],
             deadline: '',
+            categoryId: targetCategory,
+            done: false,
             source: 'local',
             externalId: null,
             externalUrl: null,
@@ -542,8 +604,36 @@
             changed = true;
           }
         }
+        if ('categoryId' in patch) {
+          const nextCat =
+            typeof patch.categoryId === 'string' && draft.categories.some((c) => c.id === patch.categoryId)
+              ? patch.categoryId
+              : null;
+          if (nextCat !== (target.categoryId || null)) {
+            target.categoryId = nextCat;
+            changed = true;
+          }
+        }
+        if ('done' in patch) {
+          const nextDone = Boolean(patch.done);
+          if (nextDone !== Boolean(target.done)) {
+            target.done = nextDone;
+            changed = true;
+          }
+        }
         return changed;
       }, { action: 'updateProject', projectId: id });
+    }
+
+    function toggleProjectDone(id) {
+      return commit((draft) => {
+        const target = draft.projects.find((p) => p.id === id);
+        if (!target) {
+          return false;
+        }
+        target.done = !Boolean(target.done);
+        return true;
+      }, { action: 'toggleProjectDone', projectId: id });
     }
 
     function deleteProject(id) {
@@ -594,6 +684,137 @@
         draft.projects.splice(targetIdx, 0, moved);
         return true;
       }, { action: 'reorderProject' });
+    }
+
+    function moveProject(projectId, targetCategoryId, beforeProjectId = null) {
+      return commit((draft) => {
+        const fromIdx = draft.projects.findIndex((p) => p.id === projectId);
+        if (fromIdx === -1) {
+          return false;
+        }
+        const targetCat =
+          typeof targetCategoryId === 'string' && draft.categories.some((c) => c.id === targetCategoryId)
+            ? targetCategoryId
+            : null;
+        const before = draft.projects.map((p) => `${p.id}:${p.categoryId || ''}`).join('|');
+
+        const [moved] = draft.projects.splice(fromIdx, 1);
+        moved.categoryId = targetCat;
+
+        let insertAt = -1;
+        if (beforeProjectId && beforeProjectId !== projectId) {
+          insertAt = draft.projects.findIndex((p) => p.id === beforeProjectId);
+        }
+        if (insertAt === -1) {
+          let lastInGroup = -1;
+          draft.projects.forEach((p, idx) => {
+            if ((p.categoryId || null) === targetCat) {
+              lastInGroup = idx;
+            }
+          });
+          insertAt = lastInGroup === -1 ? draft.projects.length : lastInGroup + 1;
+        }
+        draft.projects.splice(insertAt, 0, moved);
+
+        const after = draft.projects.map((p) => `${p.id}:${p.categoryId || ''}`).join('|');
+        return before !== after;
+      }, { action: 'moveProject', projectId });
+    }
+
+    function addCategory(name, color) {
+      const trimmed = String(name || '').trim();
+      if (!trimmed) {
+        return null;
+      }
+      const category = {
+        id: makeId('cat'),
+        name: trimmed,
+        color: color && PALETTE.some((c) => c.id === color) ? color : PALETTE[state.categories.length % PALETTE.length].id,
+        sort: 'manual',
+        createdAt: new Date().toISOString(),
+      };
+      commit((draft) => {
+        draft.categories.push(category);
+      }, { action: 'addCategory', categoryId: category.id });
+      return category;
+    }
+
+    function updateCategory(id, patch) {
+      if (!patch || typeof patch !== 'object') {
+        return false;
+      }
+      return commit((draft) => {
+        const target = draft.categories.find((c) => c.id === id);
+        if (!target) {
+          return false;
+        }
+        let changed = false;
+        if (typeof patch.name === 'string' && patch.name.trim() && patch.name.trim() !== target.name) {
+          target.name = patch.name.trim();
+          changed = true;
+        }
+        if (typeof patch.color === 'string' && PALETTE.some((c) => c.id === patch.color) && patch.color !== target.color) {
+          target.color = patch.color;
+          changed = true;
+        }
+        if (typeof patch.sort === 'string' && validSortMode(patch.sort) !== target.sort) {
+          target.sort = validSortMode(patch.sort);
+          changed = true;
+        }
+        return changed;
+      }, { action: 'updateCategory', categoryId: id });
+    }
+
+    function deleteCategory(id) {
+      let deleted = null;
+      const ok = commit((draft) => {
+        const idx = draft.categories.findIndex((c) => c.id === id);
+        if (idx === -1) {
+          return false;
+        }
+        deleted = deepClone(draft.categories[idx]);
+        draft.categories.splice(idx, 1);
+        for (const p of draft.projects) {
+          if (p.categoryId === id) {
+            p.categoryId = null;
+          }
+        }
+        return true;
+      }, { action: 'deleteCategory', categoryId: id });
+      return ok ? deleted : null;
+    }
+
+    function reorderCategory(fromIndex, toIndex) {
+      return commit((draft) => {
+        const len = draft.categories.length;
+        if (fromIndex < 0 || fromIndex >= len || toIndex < 0 || toIndex > len) {
+          return false;
+        }
+        let targetIdx = toIndex;
+        if (fromIndex < targetIdx) {
+          targetIdx -= 1;
+        }
+        if (fromIndex === targetIdx || targetIdx < 0 || targetIdx >= len) {
+          return false;
+        }
+        const [moved] = draft.categories.splice(fromIndex, 1);
+        draft.categories.splice(targetIdx, 0, moved);
+        return true;
+      }, { action: 'reorderCategory' });
+    }
+
+    function setGroupSort(groupId, sort) {
+      const mode = validSortMode(sort);
+      if (groupId === '__none' || !groupId) {
+        return commit((draft) => {
+          if (draft.settings.uncategorizedSort === mode) {
+            return false;
+          }
+          draft.settings.uncategorizedSort = mode;
+          return true;
+        }, { action: 'setGroupSort' });
+      }
+      return updateCategory(groupId, { sort: mode });
     }
 
     function assignProjectToSlot(weekKey, dayKey, slotIndex, projectId) {
@@ -910,8 +1131,15 @@
       addProject,
       bulkAddProjects,
       updateProject,
+      toggleProjectDone,
       deleteProject,
       reorderProject,
+      moveProject,
+      addCategory,
+      updateCategory,
+      deleteCategory,
+      reorderCategory,
+      setGroupSort,
       assignProjectToSlot,
       moveOrSwapSlot,
       removeSlotAssignment,
@@ -940,6 +1168,8 @@
     ALL_DAY_KEYS,
     DEFAULT_SLOT_COUNT,
     MAX_SLOTS,
+    SORT_MODES,
+    getSortedGroupProjects,
     getMondayOfDate,
     getISOWeekKey,
     getMondayFromWeekKey,

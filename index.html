@@ -8,11 +8,11 @@
   <title>Week Planner — Projects to Calendar Slots</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318181B'/%3E%3Crect x='6' y='7' width='6' height='18' rx='2' fill='%232F6FED'/%3E%3Crect x='14' y='7' width='12' height='5' rx='2' fill='%23E5534B'/%3E%3Crect x='14' y='14' width='12' height='5' rx='2' fill='%232A9D6F'/%3E%3Crect x='14' y='21' width='12' height='4' rx='2' fill='%23F7F6F3' opacity='0.25'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/styles.css" />
-  <script defer src="js/adapters.js"></script>
-  <script defer src="js/store.js"></script>
-  <script defer src="js/dnd.js"></script>
-  <script defer src="js/app.js"></script>
+  <link rel="stylesheet" href="css/styles.css?v=4" />
+  <script defer src="js/adapters.js?v=4"></script>
+  <script defer src="js/store.js?v=4"></script>
+  <script defer src="js/dnd.js?v=4"></script>
+  <script defer src="js/app.js?v=4"></script>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -83,8 +83,13 @@
             <h2 class="panel-title">Projects</h2>
             <span id="projects-count" class="count-badge">0</span>
           </div>
-          <button id="btn-bulk-open" class="btn btn-mini" type="button" title="Bulk paste projects or connect Notion">+ Bulk</button>
+          <div class="panel-header-actions">
+            <button id="btn-add-category" class="btn btn-mini" type="button" title="Create a category">+ Category</button>
+            <button id="btn-bulk-open" class="btn btn-mini" type="button" title="Bulk paste projects or connect Notion">+ Bulk</button>
+          </div>
         </div>
+
+        <div id="category-filter-bar" class="category-filter-bar hidden" role="group" aria-label="Filter by category"></div>
 
         <form id="quick-add-form" class="quick-add-form">
           <button id="quick-color-btn" class="color-cycle-btn" type="button" title="Cycle project color" aria-label="Cycle project color">
@@ -99,6 +104,9 @@
             autocomplete="off"
           />
           <button class="btn btn-add-project" type="submit">Add</button>
+          <select id="quick-add-category" class="quick-add-category hidden" aria-label="Category for new project">
+            <option value="">No category</option>
+          </select>
         </form>
 
         <div class="unschedule-banner" aria-hidden="true">
@@ -139,6 +147,16 @@
           <h2 id="pd-modal-title" class="sr-only">Project Details</h2>
           <input id="pd-name" class="pd-name-input" type="text" maxlength="80" placeholder="Project name" aria-label="Project name" />
           <div id="pd-colors" class="swatch-grid pd-swatch-grid"></div>
+          <label class="pd-done-toggle">
+            <input id="pd-done" type="checkbox" />
+            <span>Mark project as done</span>
+          </label>
+          <label class="pd-category-row">
+            <span class="pd-section-label">CATEGORY</span>
+            <select id="pd-category" class="field-input pd-category-select">
+              <option value="">No category</option>
+            </select>
+          </label>
         </div>
         <button id="pd-close-btn" class="btn btn-icon" type="button" aria-label="Close project details">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
@@ -238,6 +256,36 @@
         <button class="btn btn-primary btn-sm" type="submit">Save</button>
       </div>
     </form>
+  </div>
+
+  <!-- Category Sort Popover -->
+  <div id="category-sort-popover" class="popover sort-popover hidden" role="menu" aria-label="Sort projects">
+    <div class="popover-title">Sort projects</div>
+    <div class="sort-options">
+      <button type="button" class="sort-option" data-sort-mode="manual">Manual order</button>
+      <button type="button" class="sort-option" data-sort-mode="name">Name A–Z</button>
+      <button type="button" class="sort-option" data-sort-mode="deadline">Deadline (soonest first)</button>
+      <button type="button" class="sort-option" data-sort-mode="recent">Recently added</button>
+    </div>
+  </div>
+
+  <!-- Category Create / Edit Modal -->
+  <div id="category-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="category-modal-title">
+    <div class="modal-card category-modal-card">
+      <div id="cat-accent-bar" class="pd-accent-bar"></div>
+      <form id="category-form" class="category-form">
+        <h2 id="category-modal-title" class="modal-title">New Category</h2>
+        <input id="cat-name" class="field-input" type="text" maxlength="40" placeholder="Category name (e.g. MCBS, KC, Personal)" required autocomplete="off" />
+        <div id="cat-colors" class="swatch-grid pd-swatch-grid"></div>
+        <div class="pd-footer category-footer">
+          <button id="cat-delete-btn" class="btn btn-danger-subtle btn-sm" type="button">Delete Category</button>
+          <div class="pd-footer-right">
+            <button id="cat-cancel-btn" class="btn btn-subtle btn-sm" type="button">Cancel</button>
+            <button class="btn btn-primary btn-sm" type="submit">Save</button>
+          </div>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- Integrations & Backup Modal -->

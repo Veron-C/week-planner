@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 const PORT = Number(process.env.PORT || 3456);
 const HOST = '127.0.0.1';
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(ROOT_DIR, 'data');
+const DATA_DIR = process.env.WEEK_PLANNER_DATA_DIR
+  ? path.resolve(process.env.WEEK_PLANNER_DATA_DIR)
+  : path.join(ROOT_DIR, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'planner.json');
 const TMP_FILE = path.join(DATA_DIR, 'planner.json.tmp');
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
