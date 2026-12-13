@@ -173,7 +173,7 @@
         uncategorizedSort: 'manual',
       },
       categories: [],
-      projects: projects.map((p) => ({ ...p, categoryId: null, done: false })),
+      projects: projects.map((p) => ({ ...p, categoryId: null, done: false, status: 'active' })),
       weeks: {
         [activeWeekKey]: {
           slots: weekSlots,
@@ -233,27 +233,64 @@
 
   const SORT_MODES = ['manual', 'name', 'deadline', 'recent'];
 
+  const PROJECT_STATUSES = [
+    { id: 'urgent', label: 'Urgent', tier: 'top' },
+    { id: 'active', label: 'Active', tier: 'normal' },
+    { id: 'waiting', label: 'Waiting', tier: 'deferred' },
+    { id: 'delayed', label: 'Delayed', tier: 'deferred' },
+    { id: 'postponed', label: 'Postponed', tier: 'deferred' },
+    { id: 'on_hold', label: 'On Hold', tier: 'deferred' },
+  ];
+
+  const DEFERRED_STATUSES = new Set(['waiting', 'delayed', 'postponed', 'on_hold']);
+
+  function validStatus(status) {
+    return PROJECT_STATUSES.some((s) => s.id === status) ? status : 'active';
+  }
+
+  function isDeferredStatus(status) {
+    return DEFERRED_STATUSES.has(status);
+  }
+
   function validSortMode(mode) {
     return SORT_MODES.includes(mode) ? mode : 'manual';
+  }
+
+  function compareWithinTier(a, b, mode) {
+    if (mode === 'name') {
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    }
+    if (mode === 'deadline') {
+      if (!a.deadline && !b.deadline) return 0;
+      if (!a.deadline) return 1;
+      if (!b.deadline) return -1;
+      return a.deadline.localeCompare(b.deadline);
+    }
+    if (mode === 'recent') {
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    }
+    return 0;
+  }
+
+  function statusTierRank(p) {
+    if (p.done) return 3;
+    if (isDeferredStatus(p.status)) return 2;
+    if (p.status === 'urgent') return 0;
+    return 1;
   }
 
   function getSortedGroupProjects(projects, categoryId, sortMode) {
     const target = categoryId || null;
     const list = (projects || []).filter((p) => (p.categoryId || null) === target);
     const mode = validSortMode(sortMode);
-    if (mode === 'name') {
-      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-    } else if (mode === 'deadline') {
-      list.sort((a, b) => {
-        if (!a.deadline && !b.deadline) return 0;
-        if (!a.deadline) return 1;
-        if (!b.deadline) return -1;
-        return a.deadline.localeCompare(b.deadline);
-      });
-    } else if (mode === 'recent') {
-      list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    }
-    return list;
+    const indexed = list.map((item, idx) => ({ item, idx }));
+    indexed.sort((a, b) => {
+      const rankDiff = statusTierRank(a.item) - statusTierRank(b.item);
+      if (rankDiff !== 0) return rankDiff;
+      const cmp = compareWithinTier(a.item, b.item, mode);
+      return cmp !== 0 ? cmp : a.idx - b.idx;
+    });
+    return indexed.map((entry) => entry.item);
   }
 
   function normalizeState(raw) {
@@ -311,6 +348,7 @@
           deadline: normalizeDeadline(p.deadline),
           categoryId: typeof p.categoryId === 'string' && categoryIds.has(p.categoryId) ? p.categoryId : null,
           done: Boolean(p.done),
+          status: validStatus(p.status),
           source: p.source === 'notion' ? 'notion' : 'local',
           externalId: p.externalId || null,
           externalUrl: p.externalUrl || null,
@@ -512,6 +550,7 @@
         deadline: '',
         categoryId: validCategoryId(categoryId),
         done: false,
+        status: 'active',
         source: 'local',
         externalId: null,
         externalUrl: null,
@@ -553,6 +592,7 @@
             deadline: '',
             categoryId: targetCategory,
             done: false,
+            status: 'active',
             source: 'local',
             externalId: null,
             externalUrl: null,
@@ -621,8 +661,35 @@
             changed = true;
           }
         }
+        if ('status' in patch) {
+          const nextStatus = validStatus(patch.status);
+          if (nextStatus !== (target.status || 'active')) {
+            target.status = nextStatus;
+            changed = true;
+          }
+        }
         return changed;
       }, { action: 'updateProject', projectId: id });
+    }
+
+    function setProjectStatus(id, status) {
+      const nextStatus = validStatus(status);
+      return commit((draft) => {
+        const target = draft.projects.find((p) => p.id === id);
+        if (!target) {
+          return false;
+        }
+        let changed = false;
+        if ((target.status || 'active') !== nextStatus) {
+          target.status = nextStatus;
+          changed = true;
+        }
+        if (target.done) {
+          target.done = false;
+          changed = true;
+        }
+        return changed;
+      }, { action: 'setProjectStatus', projectId: id });
     }
 
     function toggleProjectDone(id) {
@@ -1132,6 +1199,7 @@
       bulkAddProjects,
       updateProject,
       toggleProjectDone,
+      setProjectStatus,
       deleteProject,
       reorderProject,
       moveProject,
@@ -1169,6 +1237,8 @@
     DEFAULT_SLOT_COUNT,
     MAX_SLOTS,
     SORT_MODES,
+    PROJECT_STATUSES,
+    isDeferredStatus,
     getSortedGroupProjects,
     getMondayOfDate,
     getISOWeekKey,

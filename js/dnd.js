@@ -167,9 +167,10 @@
         return null;
       }
       const rawCat = group.dataset.categoryId;
-      const targetCategoryId = rawCat && rawCat !== '__none' ? rawCat : null;
+      const isSpecialPinned = rawCat === '__deferred' || rawCat === '__done';
+      const targetCategoryId = isSpecialPinned ? rawCat : rawCat && rawCat !== '__none' ? rawCat : null;
       const collapsed = group.dataset.collapsed === 'true';
-      const manual = (group.dataset.sort || 'manual') === 'manual';
+      const manual = !isSpecialPinned && (group.dataset.sort || 'manual') === 'manual';
 
       if (collapsed || !manual) {
         currentGroupEl = group;

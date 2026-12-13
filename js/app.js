@@ -28,10 +28,14 @@
     editingCategoryId: null, // null = creating
     categoryDraftColor: Store.PALETTE[0].id,
     sortGroupId: null,
+    statusPopoverProjectId: null,
   };
 
   const UI_PREFS_KEY = 'week_planner_ui_v1';
   const NONE_GROUP = '__none';
+  const DEFERRED_GROUP = '__deferred';
+  const DONE_GROUP = '__done';
+  const STATUS_LABELS = Object.fromEntries(Store.PROJECT_STATUSES.map((s) => [s.id, s.label]));
 
   function loadUiPrefs() {
     try {
@@ -101,7 +105,9 @@
     dom.categoryFilterBar = document.getElementById('category-filter-bar');
     dom.quickAddCategory = document.getElementById('quick-add-category');
     dom.pdCategory = document.getElementById('pd-category');
+    dom.pdStatus = document.getElementById('pd-status');
     dom.pdDone = document.getElementById('pd-done');
+    dom.projectStatusPopover = document.getElementById('project-status-popover');
     dom.categorySortPopover = document.getElementById('category-sort-popover');
     dom.categoryModal = document.getElementById('category-modal');
     dom.categoryForm = document.getElementById('category-form');
@@ -351,8 +357,22 @@
     applyTheme(state.settings.theme);
   }
 
-  function buildProjectMetaHtml(project) {
+  function buildProjectMetaHtml(project, opts = {}) {
     const pills = [];
+
+    if (!project.done && project.status && project.status !== 'active') {
+      const label = STATUS_LABELS[project.status] || project.status;
+      pills.push(
+        `<button type="button" class="meta-pill status-pill-tag is-status-${escapeHtml(project.status)}" data-no-drag data-action="project-status" data-project-id="${escapeHtml(project.id)}" title="Click to change status">${escapeHtml(label)}</button>`
+      );
+    }
+
+    if (opts.showCategoryTag && project.categoryId && opts.categoryMap && opts.categoryMap[project.categoryId]) {
+      const cat = opts.categoryMap[project.categoryId];
+      pills.push(
+        `<span class="meta-pill meta-cat-tag" style="--cat-accent:${colorHex(cat.color)}" title="Category: ${escapeHtml(cat.name)}"><span class="category-dot"></span>${escapeHtml(cat.name)}</span>`
+      );
+    }
 
     if (project.deadline) {
       const dm = formatDeadlineMeta(project.deadline);
@@ -378,20 +398,22 @@
 
   const SORT_LABELS = { manual: 'Manual', name: 'A–Z', deadline: 'Deadline', recent: 'Recent' };
 
-  function renderProjectChip(project, globalIndex) {
+  function renderProjectChip(project, globalIndex, chipOpts = {}) {
     const hex = colorHex(project.color);
     const isDone = Boolean(project.done);
+    const isUrgent = !isDone && project.status === 'urgent';
+    const isDeferred = !isDone && Store.isDeferredStatus(project.status);
     const days = appState.store.getProjectScheduleDays(appState.activeWeekKey, project.id);
     const badgesHtml = days.length
       ? `<div class="project-day-badges">${days
           .map((d) => `<span class="day-mini-badge" title="Scheduled ${escapeHtml(d.label)}">${escapeHtml(d.badge)}</span>`)
           .join('')}</div>`
       : '';
-    const metaHtml = buildProjectMetaHtml(project);
+    const metaHtml = buildProjectMetaHtml(project, chipOpts);
 
     return `
       <div
-        class="project-chip${isDone ? ' is-done' : ''}"
+        class="project-chip${isDone ? ' is-done' : ''}${isUrgent ? ' is-urgent' : ''}${isDeferred ? ' is-deferred' : ''}"
         data-drag-source="project"
         data-project-chip="true"
         data-project-id="${escapeHtml(project.id)}"
@@ -407,7 +429,7 @@
           data-action="toggle-project-done"
           data-project-id="${escapeHtml(project.id)}"
           aria-pressed="${isDone ? 'true' : 'false'}"
-          aria-label="${isDone ? 'Mark' : 'Mark'} ${escapeHtml(project.name)} as ${isDone ? 'not done' : 'done'}"
+          aria-label="Mark ${escapeHtml(project.name)} as ${isDone ? 'not done' : 'done'}"
           title="${isDone ? 'Mark as not done' : 'Mark as done'}"
         >
           <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.5l3.2 3.2L13 4.8"/></svg>
@@ -418,6 +440,9 @@
         </div>
         ${badgesHtml}
         <div class="chip-actions" data-no-drag>
+          <button class="chip-icon-btn" type="button" data-action="project-status" data-project-id="${escapeHtml(project.id)}" title="Set status (Urgent, Postponed, Delayed, On Hold)" aria-label="Set status for ${escapeHtml(project.name)}">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2.5v11"/><path d="M3.5 3h8.2l-1.5 2.8 1.5 2.7H3.5"/></svg>
+          </button>
           <button class="chip-icon-btn" type="button" data-action="edit-project" data-project-id="${escapeHtml(project.id)}" title="Open Scope, Process &amp; Deadline" aria-label="Edit ${escapeHtml(project.name)}">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
           </button>
@@ -429,29 +454,23 @@
     `;
   }
 
-  function renderGroup({ id, name, hex, sort, index, projects, indexMap, showHeader, isEmptyNone }) {
+  function renderGroup({ id, name, hex, sort, index, projects, indexMap, showHeader, isEmptyNone, isPinnedBottom, emptyHintText, chipOpts }) {
     const collapsed = showHeader && Boolean(appState.uiPrefs.collapsed[id]);
-    const chipsHtml = projects.map((p) => renderProjectChip(p, indexMap.get(p.id))).join('');
-    const emptyText = id === NONE_GROUP ? 'Drag projects here to remove them from a category' : 'Drag projects here';
+    const chipsHtml = projects.map((p) => renderProjectChip(p, indexMap.get(p.id), chipOpts)).join('');
+    const emptyText =
+      emptyHintText ||
+      (id === NONE_GROUP ? 'Drag projects here to remove them from a category' : 'Drag projects here');
     const bodyHtml = chipsHtml || `<div class="category-empty">${emptyText}</div>`;
-    const isRealCategory = id !== NONE_GROUP;
-    const sortBadge = sort !== 'manual' ? `<span class="category-sort-badge" title="Sorted by ${escapeHtml(SORT_LABELS[sort])}">${escapeHtml(SORT_LABELS[sort])}</span>` : '';
+    const isRealCategory = id !== NONE_GROUP && id !== DEFERRED_GROUP && id !== DONE_GROUP;
+    const canSort = !isPinnedBottom;
+    const sortBadge =
+      canSort && sort !== 'manual'
+        ? `<span class="category-sort-badge" title="Sorted by ${escapeHtml(SORT_LABELS[sort])}">${escapeHtml(SORT_LABELS[sort])}</span>`
+        : '';
 
-    const headerHtml = showHeader
-      ? `
-        <div
-          class="category-header"
-          ${isRealCategory ? `data-drag-source="category" data-category-id="${escapeHtml(id)}" data-category-index="${index}"` : `data-category-id="${NONE_GROUP}"`}
-          data-category-toggle="${escapeHtml(id)}"
-          title="${isRealCategory ? 'Click to open or close · drag to reorder' : 'Click to open or close'}"
-        >
-          <span class="category-caret" aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8L6 12.5"/></svg>
-          </span>
-          <span class="category-dot" aria-hidden="true"></span>
-          <span class="category-name">${escapeHtml(name)}</span>
-          <span class="count-badge">${projects.length}</span>
-          ${sortBadge}
+    const actionsHtml = isPinnedBottom
+      ? ''
+      : `
           <div class="category-actions" data-no-drag>
             <button class="chip-icon-btn" type="button" data-action="category-add-project" data-category-id="${escapeHtml(id)}" title="Add a project to ${escapeHtml(name)}" aria-label="Add project to ${escapeHtml(name)}">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
@@ -467,6 +486,24 @@
                 : ''
             }
           </div>
+      `;
+
+    const headerHtml = showHeader
+      ? `
+        <div
+          class="category-header"
+          ${isRealCategory ? `data-drag-source="category" data-category-id="${escapeHtml(id)}" data-category-index="${index}"` : `data-category-id="${escapeHtml(id)}"`}
+          data-category-toggle="${escapeHtml(id)}"
+          title="${isRealCategory ? 'Click to open or close · drag to reorder' : 'Click to open or close'}"
+        >
+          <span class="category-caret" aria-hidden="true">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8L6 12.5"/></svg>
+          </span>
+          <span class="category-dot" aria-hidden="true"></span>
+          <span class="category-name">${escapeHtml(name)}</span>
+          <span class="count-badge">${projects.length}</span>
+          ${sortBadge}
+          ${actionsHtml}
         </div>
       `
       : '';
@@ -474,6 +511,7 @@
     const classes = ['category-group'];
     if (!showHeader) classes.push('is-headless');
     if (isEmptyNone) classes.push('is-empty-none');
+    if (isPinnedBottom) classes.push('is-pinned-bottom');
 
     return `
       <div
@@ -482,7 +520,7 @@
         data-category-id="${escapeHtml(id)}"
         ${isRealCategory ? `data-category-index="${index}"` : ''}
         data-collapsed="${collapsed ? 'true' : 'false'}"
-        data-sort="${escapeHtml(sort)}"
+        data-sort="${escapeHtml(sort || 'manual')}"
         data-has-header="${showHeader ? 'true' : 'false'}"
         style="--cat-accent: ${hex};"
       >
@@ -504,6 +542,12 @@
     }
 
     const indexMap = new Map(projects.map((p, idx) => [p.id, idx]));
+    const categoryMap = Object.fromEntries(categories.map((c) => [c.id, c]));
+    const activeProjects = projects.filter((p) => !p.done && !Store.isDeferredStatus(p.status));
+    const deferredProjects = projects.filter(
+      (p) => !p.done && Store.isDeferredStatus(p.status) && passesFilter(groupIdOf(p))
+    );
+    const doneProjects = projects.filter((p) => Boolean(p.done) && passesFilter(groupIdOf(p)));
     const parts = [];
 
     if (categories.length === 0) {
@@ -514,7 +558,7 @@
           hex: 'transparent',
           sort: state.settings.uncategorizedSort || 'manual',
           index: -1,
-          projects: Store.getSortedGroupProjects(projects, null, state.settings.uncategorizedSort),
+          projects: Store.getSortedGroupProjects(activeProjects, null, state.settings.uncategorizedSort),
           indexMap,
           showHeader: false,
           isEmptyNone: false,
@@ -532,7 +576,7 @@
             hex: colorHex(cat.color),
             sort: cat.sort || 'manual',
             index: idx,
-            projects: Store.getSortedGroupProjects(projects, cat.id, cat.sort),
+            projects: Store.getSortedGroupProjects(activeProjects, cat.id, cat.sort),
             indexMap,
             showHeader: true,
             isEmptyNone: false,
@@ -541,7 +585,7 @@
       });
 
       if (passesFilter(NONE_GROUP)) {
-        const noneProjects = Store.getSortedGroupProjects(projects, null, state.settings.uncategorizedSort);
+        const noneProjects = Store.getSortedGroupProjects(activeProjects, null, state.settings.uncategorizedSort);
         parts.push(
           renderGroup({
             id: NONE_GROUP,
@@ -557,9 +601,45 @@
         );
       }
 
-      if (parts.length === 0) {
+      if (parts.length === 0 && deferredProjects.length === 0 && doneProjects.length === 0) {
         parts.push('<div class="empty-projects-state">No categories match this filter.</div>');
       }
+    }
+
+    // Pinned-to-bottom folders: Postponed & Delayed (always rendered; hidden when empty unless dragging) + Completed
+    parts.push(
+      renderGroup({
+        id: DEFERRED_GROUP,
+        name: 'Postponed & Delayed',
+        hex: '#D98218',
+        sort: 'manual',
+        index: -1,
+        projects: deferredProjects,
+        indexMap,
+        showHeader: true,
+        isEmptyNone: deferredProjects.length === 0,
+        isPinnedBottom: true,
+        emptyHintText: 'Drop here to postpone',
+        chipOpts: { showCategoryTag: categories.length > 0, categoryMap },
+      })
+    );
+
+    if (doneProjects.length > 0) {
+      parts.push(
+        renderGroup({
+          id: DONE_GROUP,
+          name: 'Completed',
+          hex: '#2A9D6F',
+          sort: 'manual',
+          index: -1,
+          projects: doneProjects,
+          indexMap,
+          showHeader: true,
+          isEmptyNone: false,
+          isPinnedBottom: true,
+          chipOpts: { showCategoryTag: categories.length > 0, categoryMap },
+        })
+      );
     }
 
     dom.projectsList.innerHTML = parts.join('');
@@ -676,9 +756,14 @@
           const hex = colorHex(project.color);
           const dimmed = !passesFilter(groupIdOf(project));
           const isDone = Boolean(project.done);
-          const noteHtml = entry.note
-            ? `<div class="slot-chip-note" title="${escapeHtml(entry.note)}">${escapeHtml(entry.note)}</div>`
+          const hasStatusTag = !isDone && project.status && project.status !== 'active';
+          const statusBadgeHtml = hasStatusTag
+            ? `<span class="slot-status-pill is-status-${escapeHtml(project.status)}">${escapeHtml(STATUS_LABELS[project.status] || project.status)}</span>`
             : '';
+          const noteHtml =
+            entry.note || statusBadgeHtml
+              ? `<div class="slot-chip-sub">${statusBadgeHtml}${entry.note ? `<span class="slot-chip-note" title="${escapeHtml(entry.note)}">${escapeHtml(entry.note)}</span>` : ''}</div>`
+              : '';
           const doneBadgeHtml = isDone
             ? '<span class="slot-done-badge" title="Completed" aria-label="Completed"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.5l3.2 3.2L13 4.8"/></svg></span>'
             : '';
@@ -874,6 +959,7 @@
 
     dom.pdName.value = appState.detailDraft.name;
     dom.pdDone.checked = Boolean(project.done);
+    dom.pdStatus.value = project.status || 'active';
     fillCategorySelect(dom.pdCategory, project.categoryId || '');
     dom.pdCategory.closest('.pd-category-row').classList.toggle('hidden', (appState.store.getState().categories || []).length === 0);
     dom.pdScope.value = appState.detailDraft.scope;
@@ -934,6 +1020,7 @@
       process: appState.detailDraft.process,
       deadline: dom.pdDeadline.value,
       categoryId: dom.pdCategory.value || null,
+      status: dom.pdStatus.value || 'active',
       done: Boolean(dom.pdDone.checked),
     });
 
@@ -945,8 +1032,32 @@
     dom.slotPopover.classList.add('hidden');
     dom.slotLabelPopover.classList.add('hidden');
     closeSortPopover();
+    closeStatusPopover();
     appState.activeSlotTarget = null;
     appState.activeSlotLabelIndex = null;
+  }
+
+  function openStatusPopover(projectId, anchorEl) {
+    const project = appState.store.getProjectsMap()[projectId];
+    if (!project) {
+      return;
+    }
+    dom.slotPopover.classList.add('hidden');
+    dom.slotLabelPopover.classList.add('hidden');
+    closeSortPopover();
+    appState.statusPopoverProjectId = projectId;
+    const current = project.status || 'active';
+    dom.projectStatusPopover.querySelectorAll('[data-status-value]').forEach((btn) => {
+      btn.classList.toggle('is-selected', !project.done && btn.dataset.statusValue === current);
+    });
+    placePopoverNear(dom.projectStatusPopover, anchorEl.getBoundingClientRect());
+  }
+
+  function closeStatusPopover() {
+    if (dom.projectStatusPopover) {
+      dom.projectStatusPopover.classList.add('hidden');
+    }
+    appState.statusPopoverProjectId = null;
   }
 
   function openSortPopover(groupId, anchorEl) {
@@ -1316,6 +1427,10 @@
         appState.store.toggleProjectDone(projectId);
         return;
       }
+      if (action === 'project-status') {
+        openStatusPopover(projectId, btn);
+        return;
+      }
       if (action === 'edit-project') {
         openProjectDetailModal(projectId);
       } else if (action === 'delete-project') {
@@ -1363,6 +1478,16 @@
       }
       appState.store.setGroupSort(appState.sortGroupId, opt.dataset.sortMode);
       closeSortPopover();
+    });
+
+    dom.projectStatusPopover.addEventListener('click', (e) => {
+      const opt = e.target.closest('[data-status-value]');
+      if (!opt || !appState.statusPopoverProjectId) {
+        return;
+      }
+      const nextStatus = opt.dataset.statusValue;
+      appState.store.setProjectStatus(appState.statusPopoverProjectId, nextStatus);
+      closeStatusPopover();
     });
 
     dom.catColors.addEventListener('click', (e) => {
@@ -1794,8 +1919,9 @@
       const inPopover =
         dom.slotPopover.contains(e.target) ||
         dom.slotLabelPopover.contains(e.target) ||
-        dom.categorySortPopover.contains(e.target);
-      if (!inPopover && !e.target.closest('[data-action="edit-slot-label"], [data-slot-chip], [data-action="category-sort"]')) {
+        dom.categorySortPopover.contains(e.target) ||
+        dom.projectStatusPopover.contains(e.target);
+      if (!inPopover && !e.target.closest('[data-action="edit-slot-label"], [data-slot-chip], [data-action="category-sort"], [data-action="project-status"]')) {
         closeAllPopovers();
       }
     });
@@ -1860,6 +1986,18 @@
             return c ? { name: c.name, hex: colorHex(c.color) } : { name: 'Category', hex: Store.PALETTE[0].hex };
           },
           onDropMoveProject({ projectId, targetCategoryId, beforeProjectId }) {
+            if (targetCategoryId === DEFERRED_GROUP) {
+              appState.store.setProjectStatus(projectId, 'postponed');
+              return;
+            }
+            if (targetCategoryId === DONE_GROUP) {
+              appState.store.updateProject(projectId, { done: true });
+              return;
+            }
+            const proj = appState.store.getProjectsMap()[projectId];
+            if (proj && (proj.done || Store.isDeferredStatus(proj.status))) {
+              appState.store.updateProject(projectId, { done: false, status: 'active' });
+            }
             appState.store.moveProject(projectId, targetCategoryId, beforeProjectId);
           },
           onDropReorderCategory({ fromIndex, toIndex }) {
