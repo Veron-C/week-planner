@@ -15,8 +15,10 @@
     serverIntegrations: { notion: false, googleCalendar: false },
     hoveredProjectId: null,
     detailProjectId: null,
+    detailCreateSlot: null, // { dayKey, slotIndex } when creating from an empty calendar slot
     detailDraft: null,
     activeSlotTarget: null, // { dayKey, slotIndex }
+    slotClickTimer: null,
     activeSlotLabelIndex: null,
     activeModalTab: 'sync',
     syncStatus: 'idle', // 'idle' | 'syncing' | 'synced' | 'error'
@@ -131,6 +133,7 @@
     // Project Details Modal
     dom.projectDetailModal = document.getElementById('project-detail-modal');
     dom.pdAccentBar = document.getElementById('pd-accent-bar');
+    dom.pdSlotContext = document.getElementById('pd-slot-context');
     dom.pdName = document.getElementById('pd-name');
     dom.pdColors = document.getElementById('pd-colors');
     dom.pdCloseBtn = document.getElementById('pd-close-btn');
@@ -947,6 +950,7 @@
     closeIntegrationsModal();
 
     appState.detailProjectId = projectId;
+    appState.detailCreateSlot = null;
     appState.detailDraft = {
       name: project.name,
       color: project.color,
@@ -957,6 +961,11 @@
       deadline: project.deadline || '',
     };
 
+    dom.pdSlotContext.classList.add('hidden');
+    dom.pdSlotContext.textContent = '';
+    dom.pdDeleteBtn.classList.remove('hidden');
+    dom.pdSaveBtn.textContent = 'Save Changes';
+    dom.pdName.placeholder = 'Project name';
     dom.pdName.value = appState.detailDraft.name;
     dom.pdDone.checked = Boolean(project.done);
     dom.pdStatus.value = project.status || 'active';
@@ -974,9 +983,54 @@
     dom.pdScope.focus();
   }
 
+  function openCreateProjectForSlotModal(dayKey, slotIndex) {
+    closeAllPopovers();
+    closeIntegrationsModal();
+
+    const state = appState.store.getState();
+    const dayMeta = Store.ALL_DAY_META.find((d) => d.key === dayKey);
+    const slotLabel = state.settings.slotLabels[slotIndex] || `Slot ${slotIndex + 1}`;
+    const nextColor = Store.PALETTE[state.projects.length % Store.PALETTE.length].id;
+
+    appState.detailProjectId = null;
+    appState.detailCreateSlot = { dayKey, slotIndex };
+    appState.detailDraft = {
+      name: '',
+      color: nextColor,
+      scope: '',
+      process: [],
+      deadline: '',
+    };
+
+    dom.pdSlotContext.textContent = `New project · ${dayMeta ? dayMeta.label : dayKey} · ${slotLabel}`;
+    dom.pdSlotContext.classList.remove('hidden');
+    dom.pdDeleteBtn.classList.add('hidden');
+    dom.pdSaveBtn.textContent = 'Create & Place';
+    dom.pdName.placeholder = 'New project name...';
+    dom.pdName.value = '';
+    dom.pdDone.checked = false;
+    dom.pdStatus.value = 'active';
+
+    const activeSingleCat = activeFilter().filter((id) => id !== NONE_GROUP);
+    const defaultCat = activeSingleCat.length === 1 && activeFilter().length === 1 ? activeSingleCat[0] : '';
+    fillCategorySelect(dom.pdCategory, defaultCat);
+    dom.pdCategory.closest('.pd-category-row').classList.toggle('hidden', (state.categories || []).length === 0);
+    dom.pdScope.value = '';
+    dom.pdDeadline.value = '';
+    dom.pdTaskInput.value = '';
+
+    renderProjectDetailColors();
+    renderProjectDetailProcess();
+    updateProjectDetailDeadlineBadge();
+
+    dom.projectDetailModal.classList.remove('hidden');
+    dom.pdName.focus();
+  }
+
   function closeProjectDetailModal() {
     dom.projectDetailModal.classList.add('hidden');
     appState.detailProjectId = null;
+    appState.detailCreateSlot = null;
     appState.detailDraft = null;
   }
 
@@ -1000,7 +1054,7 @@
   }
 
   function saveProjectDetailModal() {
-    if (!appState.detailProjectId || !appState.detailDraft) {
+    if (!appState.detailDraft) {
       return;
     }
     const pendingTaskText = dom.pdTaskInput.value.trim();
@@ -1012,6 +1066,31 @@
       });
     }
 
+    if (appState.detailCreateSlot) {
+      const cleanName = dom.pdName.value.trim();
+      if (!cleanName) {
+        dom.pdName.focus();
+        showToast('Enter a project name first');
+        return;
+      }
+      const { dayKey, slotIndex } = appState.detailCreateSlot;
+      appState.store.createProjectInSlot(appState.activeWeekKey, dayKey, slotIndex, {
+        name: cleanName,
+        color: appState.detailDraft.color,
+        scope: dom.pdScope.value,
+        process: appState.detailDraft.process,
+        deadline: dom.pdDeadline.value,
+        categoryId: dom.pdCategory.value || null,
+        status: dom.pdStatus.value || 'active',
+        done: Boolean(dom.pdDone.checked),
+      });
+      closeProjectDetailModal();
+      return;
+    }
+
+    if (!appState.detailProjectId) {
+      return;
+    }
     const cleanName = dom.pdName.value.trim() || appState.detailDraft.name;
     appState.store.updateProject(appState.detailProjectId, {
       name: cleanName,
@@ -1602,6 +1681,12 @@
     });
 
     dom.pdSaveBtn.addEventListener('click', saveProjectDetailModal);
+    dom.pdName.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveProjectDetailModal();
+      }
+    });
     dom.pdDeleteBtn.addEventListener('click', () => {
       if (!appState.detailProjectId) {
         return;
@@ -1625,6 +1710,10 @@
       const removeBtn = e.target.closest('[data-action="remove-slot"]');
       if (removeBtn) {
         e.stopPropagation();
+        if (appState.slotClickTimer) {
+          clearTimeout(appState.slotClickTimer);
+          appState.slotClickTimer = null;
+        }
         appState.store.removeSlotAssignment(
           appState.activeWeekKey,
           removeBtn.dataset.dayKey,
@@ -1646,7 +1735,36 @@
 
       const slotChip = e.target.closest('[data-slot-chip]');
       if (slotChip) {
-        openSlotNotePopover(slotChip.dataset.dayKey, Number(slotChip.dataset.slotIndex), slotChip);
+        const dayKey = slotChip.dataset.dayKey;
+        const slotIndex = Number(slotChip.dataset.slotIndex);
+        if (appState.slotClickTimer) {
+          clearTimeout(appState.slotClickTimer);
+        }
+        appState.slotClickTimer = setTimeout(() => {
+          appState.slotClickTimer = null;
+          openSlotNotePopover(dayKey, slotIndex, slotChip);
+        }, 210);
+      }
+    });
+
+    dom.calendarTbody.addEventListener('dblclick', (e) => {
+      if (appState.slotClickTimer) {
+        clearTimeout(appState.slotClickTimer);
+        appState.slotClickTimer = null;
+      }
+      if (e.target.closest('button, [data-no-drag]')) {
+        return;
+      }
+
+      const slotChip = e.target.closest('[data-slot-chip]');
+      if (slotChip) {
+        openProjectDetailModal(slotChip.dataset.projectId);
+        return;
+      }
+
+      const emptyCell = e.target.closest('td.slot-td[data-occupied="false"]');
+      if (emptyCell) {
+        openCreateProjectForSlotModal(emptyCell.dataset.dayKey, Number(emptyCell.dataset.slotIndex));
       }
     });
 
@@ -2004,6 +2122,10 @@
             appState.store.reorderCategory(fromIndex, toIndex);
           },
           onDragStart() {
+            if (appState.slotClickTimer) {
+              clearTimeout(appState.slotClickTimer);
+              appState.slotClickTimer = null;
+            }
             closeAllPopovers();
           },
           onDropOnSlot({ sourceType, projectId, fromDay, fromIndex, toDay, toIndex, duplicate }) {

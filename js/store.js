@@ -562,6 +562,50 @@
       return project;
     }
 
+    function createProjectInSlot(weekKey, dayKey, slotIndex, projectData = {}) {
+      if (!ALL_DAY_KEYS.includes(dayKey)) {
+        return null;
+      }
+      const trimmed = String(projectData.name || '').trim();
+      if (!trimmed) {
+        return null;
+      }
+      const chosenColor =
+        projectData.color && PALETTE.some((c) => c.id === projectData.color)
+          ? projectData.color
+          : nextAutoColor();
+      const project = {
+        id: makeId('proj'),
+        name: trimmed,
+        color: chosenColor,
+        scope: typeof projectData.scope === 'string' ? projectData.scope : '',
+        process: normalizeProcessList(projectData.process),
+        deadline: normalizeDeadline(projectData.deadline),
+        categoryId: validCategoryId(projectData.categoryId),
+        done: Boolean(projectData.done),
+        status: validStatus(projectData.status),
+        source: 'local',
+        externalId: null,
+        externalUrl: null,
+        createdAt: new Date().toISOString(),
+      };
+      const ok = commit((draft) => {
+        if (slotIndex < 0 || slotIndex >= draft.settings.slotCount) {
+          return false;
+        }
+        draft.projects.push(project);
+        const slots = ensureWeekMutable(draft, weekKey);
+        slots[dayKey][slotIndex] = {
+          id: makeId('slot'),
+          projectId: project.id,
+          note: '',
+          calendarEventId: null,
+        };
+        return true;
+      }, { action: 'createProjectInSlot', projectId: project.id, weekKey, dayKey, slotIndex });
+      return ok ? project : null;
+    }
+
     function bulkAddProjects(names, categoryId = null) {
       if (!Array.isArray(names) || names.length === 0) {
         return { added: 0, skipped: 0 };
@@ -1196,6 +1240,7 @@
       subscribe,
       replaceState,
       addProject,
+      createProjectInSlot,
       bulkAddProjects,
       updateProject,
       toggleProjectDone,
