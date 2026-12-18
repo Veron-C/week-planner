@@ -687,7 +687,7 @@ body.is-dragging-from-slot .unschedule-banner {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  min-width: 680px;
+  min-width: 820px;
 }
 
 .calendar-table thead th {

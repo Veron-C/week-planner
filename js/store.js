@@ -91,7 +91,7 @@
     return getISOWeekKey(shifted);
   }
 
-  function getWeekDays(weekKey, showWeekends = false, todayDate = new Date()) {
+  function getWeekDays(weekKey, showWeekends = true, todayDate = new Date()) {
     const monday = getMondayFromWeekKey(weekKey);
     const todayIso = formatISODate(toLocalDate(todayDate));
     const count = showWeekends ? 7 : 5;
@@ -168,7 +168,7 @@
       settings: {
         slotCount: DEFAULT_SLOT_COUNT,
         slotLabels: defaultSlotLabels(DEFAULT_SLOT_COUNT),
-        showWeekends: false,
+        showWeekends: true,
         theme: 'light',
         uncategorizedSort: 'manual',
       },
@@ -395,7 +395,7 @@
       settings: {
         slotCount,
         slotLabels,
-        showWeekends: Boolean(rawSettings.showWeekends),
+        showWeekends: rawSettings.showWeekends === false ? false : true,
         theme: rawSettings.theme === 'dark' ? 'dark' : 'light',
         uncategorizedSort: validSortMode(rawSettings.uncategorizedSort),
       },
