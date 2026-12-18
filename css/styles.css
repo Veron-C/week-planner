@@ -2303,3 +2303,9 @@ body.is-dragging-from-project .category-group.is-empty-none {
   padding: 2px 8px;
   border-radius: 999px;
 }
+
+.pd-autosave-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-right: 4px;
+}

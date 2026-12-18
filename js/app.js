@@ -964,7 +964,7 @@
     dom.pdSlotContext.classList.add('hidden');
     dom.pdSlotContext.textContent = '';
     dom.pdDeleteBtn.classList.remove('hidden');
-    dom.pdSaveBtn.textContent = 'Save Changes';
+    dom.pdSaveBtn.textContent = 'Done';
     dom.pdName.placeholder = 'Project name';
     dom.pdName.value = appState.detailDraft.name;
     dom.pdDone.checked = Boolean(project.done);
@@ -1053,8 +1053,9 @@
     dom.pdTaskInput.focus();
   }
 
-  function saveProjectDetailModal() {
+  function saveProjectDetailModal(silentOnEmptyCreate = false) {
     if (!appState.detailDraft) {
+      closeProjectDetailModal();
       return;
     }
     const pendingTaskText = dom.pdTaskInput.value.trim();
@@ -1069,6 +1070,10 @@
     if (appState.detailCreateSlot) {
       const cleanName = dom.pdName.value.trim();
       if (!cleanName) {
+        if (silentOnEmptyCreate) {
+          closeProjectDetailModal();
+          return;
+        }
         dom.pdName.focus();
         showToast('Enter a project name first');
         return;
@@ -1089,6 +1094,7 @@
     }
 
     if (!appState.detailProjectId) {
+      closeProjectDetailModal();
       return;
     }
     const cleanName = dom.pdName.value.trim() || appState.detailDraft.name;
@@ -1107,7 +1113,15 @@
   }
 
   // Popover Positioning Helpers
-  function closeAllPopovers() {
+  function closeAllPopovers(autoSaveSlotNote = false) {
+    if (autoSaveSlotNote && appState.activeSlotTarget && !dom.slotPopover.classList.contains('hidden')) {
+      appState.store.updateSlotNote(
+        appState.activeWeekKey,
+        appState.activeSlotTarget.dayKey,
+        appState.activeSlotTarget.slotIndex,
+        dom.slotNoteInput.value
+      );
+    }
     dom.slotPopover.classList.add('hidden');
     dom.slotLabelPopover.classList.add('hidden');
     closeSortPopover();
@@ -1614,12 +1628,12 @@
       }
     });
 
-    // Project Details Modal (SCOPE, PROCESS, DEADLINE)
-    dom.pdCloseBtn.addEventListener('click', closeProjectDetailModal);
+    // Project Details Modal (SCOPE, PROCESS, DEADLINE) — auto-saves on click-out / close / Escape
+    dom.pdCloseBtn.addEventListener('click', () => saveProjectDetailModal(true));
     dom.pdCancelBtn.addEventListener('click', closeProjectDetailModal);
     dom.projectDetailModal.addEventListener('click', (e) => {
       if (e.target === dom.projectDetailModal) {
-        closeProjectDetailModal();
+        saveProjectDetailModal(true);
       }
     });
 
@@ -2040,15 +2054,17 @@
         dom.categorySortPopover.contains(e.target) ||
         dom.projectStatusPopover.contains(e.target);
       if (!inPopover && !e.target.closest('[data-action="edit-slot-label"], [data-slot-chip], [data-action="category-sort"], [data-action="project-status"]')) {
-        closeAllPopovers();
+        closeAllPopovers(true);
       }
     });
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        closeAllPopovers();
+        if (!dom.projectDetailModal.classList.contains('hidden')) {
+          saveProjectDetailModal(true);
+        }
+        closeAllPopovers(true);
         closeCategoryModal();
-        closeProjectDetailModal();
         closeIntegrationsModal();
         return;
       }
